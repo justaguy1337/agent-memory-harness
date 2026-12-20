@@ -224,5 +224,116 @@
     ],
     "gold_answer": "Married Elise on 12 October 2024",
     "ask_at": "2025-02-01T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop_hard-1",
+    "category": "multi_hop_hard",
+    "user": "tomas",
+    "question": "When I was a data analyst, what system did my employer run its storage depots on?",
+    "gold_keywords": [
+      "Velmora"
+    ],
+    "gold_answer": "Velmora (data analyst at Kadeport; Kadeport moved to Stackwise only after Tomas left)",
+    "ask_at": "2025-01-15T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop_hard-2",
+    "category": "multi_hop_hard",
+    "user": "tomas",
+    "question": "Who was my boss in the city I lived in just before my current one?",
+    "gold_keywords": [
+      "Pieter"
+    ],
+    "gold_answer": "Pieter (Lyon now, Ghent before; manager at Lindewerk)",
+    "ask_at": "2025-01-15T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop_hard-3",
+    "category": "multi_hop_hard",
+    "user": "tomas",
+    "question": "In which city is the company founded by my boss from the brewery job?",
+    "gold_keywords": [
+      "Bruges",
+      "Brugge"
+    ],
+    "gold_answer": "Bruges (Lindewerk brewery; manager Pieter; his brewery Graanwerk)",
+    "ask_at": "2025-01-15T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop_hard-4",
+    "category": "multi_hop_hard",
+    "user": "tomas",
+    "question": "What's the name of the grower that supplies my previous employer?",
+    "gold_keywords": [
+      "Hopveld"
+    ],
+    "gold_answer": "Hopveld (previous employer Lindewerk; its hop farm)",
+    "ask_at": "2025-01-15T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop_hard-5",
+    "category": "multi_hop_hard",
+    "user": "tomas",
+    "question": "What system does my friend from Utrecht's current employer run its depots on these days?",
+    "gold_keywords": [
+      "Stackwise"
+    ],
+    "gold_answer": "Stackwise (Joost; left Brinkhaus for Kadeport; Kadeport replaced Velmora with Stackwise)",
+    "ask_at": "2025-01-15T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop_hard-6",
+    "category": "multi_hop_hard",
+    "user": "ines",
+    "question": "Who is the head now of the firm I worked at before moving to Vienna?",
+    "gold_keywords": [
+      "Marta"
+    ],
+    "gold_answer": "Marta (Atelier Sombra; Duarte retired)",
+    "ask_at": "2025-01-10T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop_hard-7",
+    "category": "multi_hop_hard",
+    "user": "ines",
+    "question": "Which design program did my office use back when Ulrike led my team?",
+    "gold_keywords": [
+      "Revit"
+    ],
+    "gold_answer": "Revit (Ulrike was team lead at Haus Kessel)",
+    "ask_at": "2025-01-10T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop_hard-8",
+    "category": "multi_hop_hard",
+    "user": "ines",
+    "question": "Which city does the person who led my team in my previous job work in now?",
+    "gold_keywords": [
+      "Graz"
+    ],
+    "gold_answer": "Graz (previous job Haus Kessel; team lead Ulrike; now teaches in Graz)",
+    "ask_at": "2025-01-10T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop_hard-9",
+    "category": "multi_hop_hard",
+    "user": "ines",
+    "question": "Who supplied wood to my employer back when Noor worked night shifts at the clinic?",
+    "gold_keywords": [
+      "Brandl"
+    ],
+    "gold_answer": "Holzwerk Brandl (Noor at Klinik Am Ring while in Vienna; Ines at Haus Kessel; its sawmill)",
+    "ask_at": "2025-01-10T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop_hard-10",
+    "category": "multi_hop_hard",
+    "user": "ines",
+    "question": "What's the name of the business my best friend runs?",
+    "gold_keywords": [
+      "Forno"
+    ],
+    "gold_answer": "Forno Clara (best friend Clara; left Doce Mar and opened her own bakery)",
+    "ask_at": "2025-01-10T09:00:00+00:00"
   }
 ]

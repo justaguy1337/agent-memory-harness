@@ -164,7 +164,7 @@ def test_real_data_is_well_formed():
     root = Path(evaluation.__file__).parent / "data"
     users = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in (root / "users").glob("*.json")}
     questions = json.loads((root / "questions.json").read_text(encoding="utf-8"))
-    assert len(users) == 4 and len(questions) == 20
+    assert len(users) == 6 and len(questions) == 30
     for q in questions:
         assert q["ask_at"] > users[q["user"]]["sessions"][-1]["now"]
         assert not evaluation.is_correct(q["question"], q["gold_keywords"])

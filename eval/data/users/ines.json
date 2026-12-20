@@ -1,0 +1,65 @@
+{
+  "user": "ines",
+  "sessions": [
+    {
+      "now": "2023-06-05T09:00:00+00:00",
+      "messages": [
+        "Hi, I'm Ines, I live in Porto.",
+        "I'm an architect at Atelier Sombra.",
+        "Atelier Sombra does all its drawings in ArchiCAD.",
+        "My boss at Atelier Sombra is Duarte.",
+        "My brother Tiago lives in Madrid and works at Estudio Lumbre, another architecture firm.",
+        "Estudio Lumbre designs everything in Rhino.",
+        "My best friend Clara lives in Lisbon.",
+        "Clara is a pastry chef at Doce Mar.",
+        "I go bouldering three times a week.",
+        "What's a good finger-strength routine for climbing?",
+        "Atelier Sombra gets its timber from a mill called Madeiras Alva.",
+        "I don't eat meat.",
+        "Can you recommend a novel to read on the train?",
+        "My partner Noor is a nurse.",
+        "Thanks!"
+      ]
+    },
+    {
+      "now": "2024-02-19T09:00:00+00:00",
+      "messages": [
+        "Noor and I moved to Vienna in January 2024.",
+        "I left Atelier Sombra and joined Haus Kessel as a project architect.",
+        "Haus Kessel draws everything in Revit.",
+        "My team lead at Haus Kessel is Ulrike.",
+        "Haus Kessel's timber comes from a sawmill called Holzwerk Brandl.",
+        "Noor works night shifts at a clinic called Klinik Am Ring.",
+        "Tiago left Estudio Lumbre and moved to Valencia.",
+        "Clara quit Doce Mar and opened her own bakery in Lisbon called Forno Clara.",
+        "How do I register my address here?",
+        "I climb at a gym near our flat called Blockhaus.",
+        "My German is still terrible.",
+        "Duarte retired, and Atelier Sombra is now run by Marta.",
+        "What's a good day trip from Vienna?",
+        "I've started eating fish again.",
+        "Bye!"
+      ]
+    },
+    {
+      "now": "2024-11-11T09:00:00+00:00",
+      "messages": [
+        "We moved to Zurich in October 2024.",
+        "I left Haus Kessel and started at Bureau Feld as a senior architect.",
+        "Bureau Feld uses Vectorworks for everything.",
+        "My manager at Bureau Feld is Reto.",
+        "Ulrike also left Haus Kessel and now teaches at a university in Graz.",
+        "Noor got a job at the children's hospital here.",
+        "Marta moved Atelier Sombra from ArchiCAD to BricsCAD in mid 2024.",
+        "Tiago now works at a firm called Arco Doze in Valencia.",
+        "Bureau Feld's timber comes from Sagerei Moos.",
+        "I miss climbing at Blockhaus, it was the best gym.",
+        "Which Swiss trains have the best views?",
+        "Clara visited us last week.",
+        "Prices here are insane.",
+        "I got my first commission as lead architect, a library in Winterthur.",
+        "Talk soon."
+      ]
+    }
+  ]
+}

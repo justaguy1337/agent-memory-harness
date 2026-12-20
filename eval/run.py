@@ -35,7 +35,7 @@ CONFIGS: dict[str, Set[str]] = {
     "full": ALL,
     "full_no_supersession": ALL - {"supersession"},
 }
-CATEGORIES = ("current_state", "historical", "multi_hop", "temporal_window")
+CATEGORIES = ("current_state", "historical", "multi_hop", "multi_hop_hard", "temporal_window")
 JUDGE_PROMPT = (
     "You grade answers. Reply YES if the answer gives the correct fact as its conclusion, NO if it is wrong, says it "
     "does not know, or leaves open which of several facts is right. Extra correct detail is fine. Reply YES or NO only."

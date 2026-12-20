@@ -1,0 +1,65 @@
+{
+  "user": "tomas",
+  "sessions": [
+    {
+      "now": "2023-10-02T09:00:00+00:00",
+      "messages": [
+        "Hi, I'm Tomas. I live in Rotterdam.",
+        "I work as a data analyst at Kadeport, a shipping company.",
+        "My manager at Kadeport is Hilde.",
+        "Kadeport runs its warehouses on software from Velmora.",
+        "My sister Annelies lives in Antwerp and teaches maths.",
+        "My friend Joost lives in Utrecht and works at Brinkhaus.",
+        "Brinkhaus runs its warehouses on software from Trevix.",
+        "I play bass in a covers band on weekends.",
+        "What's a good way to learn SQL window functions?",
+        "I cycle to the office every day, even in the rain.",
+        "Kadeport's biggest customer is a furniture chain called Holmvik.",
+        "I'm allergic to cats.",
+        "Can you recommend a podcast about logistics?",
+        "My band is called The Low Tides.",
+        "Thanks, talk soon."
+      ]
+    },
+    {
+      "now": "2024-05-13T09:00:00+00:00",
+      "messages": [
+        "I moved to Ghent in April 2024.",
+        "I left Kadeport and joined Lindewerk, a brewery, as an operations analyst.",
+        "My new manager at Lindewerk is Pieter.",
+        "Lindewerk buys all its hops from a farm called Hopveld.",
+        "Lindewerk's bottles come from a glassworks in Charleroi called Verrima.",
+        "Joost left Brinkhaus and joined Kadeport.",
+        "Annelies got engaged to a guy named Ruben.",
+        "Which Belgian beers should I try first?",
+        "I quit the band, the trip back to Rotterdam for rehearsals was too much.",
+        "I adopted a rescue dog called Pils.",
+        "Ghent is much quieter than Rotterdam.",
+        "How do I register as a resident here as a Dutch citizen?",
+        "Hilde got promoted to head of operations at Kadeport.",
+        "I'm learning French on Duolingo.",
+        "Bye for now."
+      ]
+    },
+    {
+      "now": "2024-12-09T09:00:00+00:00",
+      "messages": [
+        "I moved to Lyon in November 2024.",
+        "I left Lindewerk and became head of logistics at Caveo, a wine distributor.",
+        "My boss at Caveo is Margaux.",
+        "Caveo buys its wine boxes from a cardboard maker called Cartonnel.",
+        "Caveo runs its warehouses on software from Ordalis.",
+        "Pieter left Lindewerk and started his own brewery called Graanwerk.",
+        "Graanwerk is in Bruges.",
+        "Kadeport replaced Velmora with Stackwise in October 2024.",
+        "Annelies moved from Antwerp to Brussels.",
+        "Pils loves the parks here.",
+        "What's a good wine to bring to a dinner party in France?",
+        "My French is finally good enough for meetings.",
+        "Caveo ships its exports through Kadeport, and Joost handles our account.",
+        "I started playing bass again in a jazz trio.",
+        "Merci, see you."
+      ]
+    }
+  ]
+}
