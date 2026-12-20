@@ -1,16 +1,18 @@
 """Ablation: the same questions answered with different parts of recall switched off.
 
-python -m eval.run [--judge]   writes eval/results.md; rerun after an API failure to resume.
+python -m eval.run [--judge]   writes eval/results.md
+It pauses on rate limits and carries on by itself; after a daily limit or any other API failure, rerun it to resume.
 """
 
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import statistics
 import sys
 import time
-from collections.abc import Set
+from collections.abc import Callable, Set
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -23,6 +25,8 @@ from memory.recall import ALL
 ROOT = Path(__file__).parent
 REPO = ROOT.parent
 CACHE = ROOT / "cache"
+PAUSE_S = 60  # after a rate limit that outlasted the retries in harness/llm.py
+MAX_PAUSES = 10  # in a row at the same step
 RECENT_TURNS = 15  # for last_n_turns: exactly one session
 CONFIGS: dict[str, Set[str]] = {
     "last_n_turns": frozenset(),
@@ -39,7 +43,29 @@ JUDGE_PROMPT = (
 
 
 class ApiFailure(Exception):
-    """A provider call failed. Not a wrong answer: stop, and resume on the next run."""
+    """A provider call failed. Not a wrong answer: stop, and resume later."""
+
+    def __init__(self, where: str, error: str) -> None:
+        super().__init__(f"{where}: {error}")
+        self.where = where
+        # Google names its daily quota in the error; a pause of a minute can't help there
+        self.rate_limited = re.match(r"(\w+: )?429\b", error) is not None and "PerDay" not in error
+
+
+def resuming[T](work: Callable[[], T]) -> T:
+    """Run work, which caches its progress, and run it again after a pause whenever it hits a rate limit."""
+    where, pauses = None, 0
+    while True:
+        try:
+            return work()
+        except ApiFailure as e:
+            if e.where != where:
+                where, pauses = e.where, 0
+            if not e.rate_limited or pauses == MAX_PAUSES:
+                raise
+            pauses += 1
+            print(f"rate limited at {where}, resuming in {PAUSE_S} s ({pauses}/{MAX_PAUSES})", flush=True)
+            time.sleep(PAUSE_S)
 
 
 def evaluate(users: dict[str, dict], questions: list[dict]) -> list[dict]:
@@ -80,7 +106,7 @@ def ingest_user(user: dict) -> Path:
             turns = [{"role": "user", "content": message}]
             ingest.ingest(turns, datetime.fromisoformat(now), session_id=f"eval-ingest-{path.stem}", step=number)
         except Exception as e:
-            raise ApiFailure(f"ingesting {user['user']} message {number}: {type(e).__name__}: {e}") from e
+            raise ApiFailure(f"ingesting {user['user']} message {number}", f"{type(e).__name__}: {e}") from e
         progress.write_text(str(number))
         print(f"ingested {user['user']} {number}/{len(messages)}", flush=True)
     return path
@@ -100,19 +126,19 @@ def _ask(question: dict, config: str, user: dict, database: Path) -> dict:
     start = time.perf_counter()
     asked_at = datetime.fromisoformat(question["ask_at"])
     state = loop.run(question["question"], session_id, now=asked_at, use=CONFIGS[config], remember=False)
-    latency_ms = round((time.perf_counter() - start) * 1000)
+    elapsed_ms = (time.perf_counter() - start) * 1000
 
     # a fake or crashed call may leave no span, so the state's own error counts too
     spans = [json.loads(line) for line in trace_file.read_text(encoding="utf-8").splitlines()]
     broken = [s["error"] for s in spans if s["error"] and s["span"] in ("llm_call", "recall", "compact")]
     if broken or (state.error and not state.error.startswith(("reached max_steps", "tool call still invalid"))):
-        raise ApiFailure(f"{session_id}: {(broken or [state.error])[0]}")
+        raise ApiFailure(session_id, (broken or [state.error])[0])
     return {
         "question_id": question["id"],
         "config": config,
         "answer": state.answer or "",
         "tokens_in": sum(s["tokens_in"] for s in spans if s["span"] == "llm_call" and s["data"].get("op") == "chat"),
-        "latency_ms": latency_ms,
+        "latency_ms": round(elapsed_ms - sum(s["data"].get("waited_ms", 0) for s in spans if s["span"] == "llm_call")),
         "recalled": next((s["data"] for s in spans if s["span"] == "recall"), []),
     }
 
@@ -143,11 +169,10 @@ def judge(records: list[dict], questions: list[dict]) -> None:
         text = f"Question: {q['question']}\nCorrect fact: {q['gold_answer']}\nAnswer to grade: {record['answer']}"
         if text not in verdicts:
             messages = [{"role": "system", "content": JUDGE_PROMPT}, _user(text)]
-            time.sleep(1.6)  # these calls are so short that they exceed ~40 requests a minute unpaced
             try:
                 reply = llm.chat(messages, session_id="eval-judge").text
             except Exception as e:
-                raise ApiFailure(f"judge: {type(e).__name__}: {e}") from e
+                raise ApiFailure(f"judging {q['id']} {record['config']}", f"{type(e).__name__}: {e}") from e
             verdicts[text] = reply.strip().upper().startswith("YES")
             path.write_text(json.dumps(verdicts, indent=1), encoding="utf-8")
         record["judge"] = verdicts[text]
@@ -182,6 +207,7 @@ def report(records: list[dict], questions: list[dict]) -> str:
         + (" `judge overall`: an LLM compares the answer with the reference." if judged else ""),
         f"- `last_n_turns`: the last {RECENT_TURNS} turns (one session) and no memory. "
         "All other configs: a new session with recalled memories only.",
+        "- `p50 latency` leaves out waits for pacing and retries.",
         "- All configs share one ingestion per user. Every question starts from a fresh copy of that database.",
         f"- Small sample: {len(questions)} questions, so one answer moves a category by a lot. Treat gaps as hints.",
         "",
@@ -225,9 +251,9 @@ def main() -> None:
     users = {p.stem: json.loads(p.read_text("utf-8")) for p in sorted((ROOT / "data/users").glob("*.json"))}
     questions = json.loads((ROOT / "data/questions.json").read_text("utf-8"))
     try:
-        records = evaluate(users, questions)
+        records = resuming(lambda: evaluate(users, questions))
         if args.judge:
-            judge(records, questions)
+            resuming(lambda: judge(records, questions))
     except ApiFailure as e:
         sys.exit(f"stopped: {e}\nFinished work is saved. Run the same command again to resume.")
     text = report(records, questions)

@@ -30,14 +30,14 @@ answer or step cap → trace → extract memories from the turn (fail-open).
 - System tiers are sent as one system message.
 - Structured output uses a forced tool call (`tool_choice`), validated with pydantic.
 - Malformed tool-argument JSON is an invalid call: it goes back to the model for repair like any other.
-- The model's context limit is 1,000,000 tokens, far above our own budget.
+- NVIDIA lists a context length of up to 1M tokens for the model, far above our own budget.
 
 ## Module map
 | Module | Responsibility |
 |---|---|
-| `harness/llm.py` | `chat()` on Nemotron + `embed()` on Gemini; retries 429/5xx/timeout, exp backoff + jitter, max 4; 429 waits add up to 60 s, the rest to 15 s |
+| `harness/llm.py` | `chat()` on Nemotron + `embed()` on Gemini; retries 429/5xx/timeout, exp backoff + jitter, max 4; 429 waits add up to 60 s, the rest to 15 s; a wait the provider asks for (`Retry-After`, or `retryDelay` from Google) replaces the backoff (over 60 s: fail at once); chat requests start at least `MIN_GAP_S` = 2 s apart; span latency leaves out these waits (`data.waited_ms`) |
 | `harness/tools.py` | Registry: name, description, pydantic args, fn, timeout_s. Errors returned as tool results; max 2 repairs per call |
-| `harness/loop.py` | `run(task, session_id, max_steps=10, now=None)`; recalls once per task, ingests at the end; states thinking → tool → observe → done/failed; state persisted to `state/<session_id>.json` |
+| `harness/loop.py` | `run(task, session_id, max_steps=10, now=None, use=ALL, remember=True)`, the last two for the evaluation; recalls once per task, ingests at the end; states thinking → tool → observe → done/failed; state persisted to `state/<session_id>.json` |
 | `context/assembler.py` | Builds messages from tiers within budget; emits `context` span with per-tier tokens |
 | `context/compactor.py` | Summarizes dropped turns into rolling summary; handles provider context-length error (compact + retry once) |
 | `memory/store.py` | SQLite schema below; append-only; supersession |
@@ -45,8 +45,11 @@ answer or step cap → trace → extract memories from the turn (fail-open).
 | `memory/resolve.py` | Entity normalization + alias table |
 | `memory/ingest.py` | `ingest(turns, now)`: extract → embed → resolve → store, in one transaction; emits the `extract` span |
 | `memory/recall.py` | 4 signals, RRF, adjustments, `use=` flags for ablation |
-| `obs/trace.py`, `obs/view.py` | JSONL spans; CLI viewer (steps, context breakdown, recall attribution) |
-| `eval/` | Scripted users, questions, `run.py`, `results.md` |
+| `obs/trace.py`, `obs/view.py`, `obs/page.py` | JSONL spans; CLI viewer (steps, context breakdown, recall attribution); the same as one HTML file with `--html` |
+| `live/server.py`, `live/index.html`, `live/app.js`, `live/style.css` | Local web page: chat beside what memory does with each message. Polls the trace while `loop.run` works in a thread; one message at a time; database `data/memory.db`. Shows the text in `State.sent`: the messages given to the latest LLM call, saved with the session just before the call |
+| `eval/` | Scripted users, questions, `run.py`, `results.md`. Finished work is cached by data, models and code; rate limits pause the run, a daily quota stops it |
+| `main.py` | Command line: one message, always in a new session |
+| `scripts/` | `demo.sh` (runs `scenario_moved.py`, then shows its trace), `long_session.py` (150 turns at a 2000-token budget) |
 
 ## Context tiers (priority order; lowest trimmed first)
 | # | Tier | Default budget (tokens) | Trim rule |
@@ -92,8 +95,12 @@ entities_fts  -- FTS5 over entities.name
 - Importance: 0.3 minor, 0.6 moderate, 0.9 identity-defining.
 - `event_time` resolved relative to `now`; default `now`. The model may return a bare date; store it as ISO-8601 UTC.
 - Triples: (entity, UPPER_SNAKE_RELATION, entity), e.g. (User, LIVES_IN, Bangalore). The user is always `User`.
+  A person's name is `NAME`, never `ROLE`.
 - Only the user's message is extracted. The agent's answers repeat recalled memories, so saving them would
   duplicate facts and could turn a wrong answer into one.
+- Each memory carries a `quote`: the user's words that state it. Code drops a memory whose quote has words the message
+  doesn't, or is a who/what/where question, because the model sometimes invents facts, quote included. Not stored.
+- Temperature 0, which makes invented facts rarer. A retry uses the provider's default, to get a different reply.
 - Only facts the user stated; never passwords or keys. A keyword check in code
   drops memories that mention credentials, because an append-only store can't remove them.
 - The list may arrive as a JSON string and is read anyway; any other unusable reply is retried twice.
@@ -141,7 +148,9 @@ if "supersession" in use and all edges of m are superseded
 Ages are never below 0.
 
 Context line: `- [<type>, <event_time date>] <content>`, or `[<type>, <date>, outdated]` when "supersession"
-is in use and all of the memory's edges are superseded. Without the label the model can't tell old from current.
+is in use and all of the memory's edges are superseded. If only some are, the label names both kinds, e.g.
+`[semantic, <date>, outdated: lives in Pune, works for Acme; still true: role backend developer]`, and the score is not cut: the rest still holds.
+Without the label the model can't tell old from current.
 
 Returned memories: `hits += 1`, `last_hit_at = now`. Each result carries `{signal: rank}` for tracing.
 
@@ -153,4 +162,6 @@ Returned memories: `hits += 1`, `last_hit_at = now`. Each result carries `{signa
  "error": null, "data": {}}
 ```
 `tokens_out` includes `tokens_thinking` (0 if the model reports none).
-`context.data` = `{tier: tokens}`; `extract.data` = `{memories, edges, dropped: [reason]}`; `recall.data` = `[{memory_id, score, signals, content}]`.
+`context.data` = `{tier: tokens}`; `extract.data` = `{memories, edges, dropped: [reason], saved: [{memory_id, content, type, triples}]}`; each triple lists the
+destinations it `replaced`. `recall.data` = `[{memory_id, score, signals, content, factors, outdated, ended}]`; `score` is the product of
+`factors` = `{match, recency, persistence}`, plus `outdated` when the penalty applied. `ended` lists the outdated parts of a memory that is still partly true.

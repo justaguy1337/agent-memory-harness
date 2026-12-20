@@ -137,6 +137,27 @@ def test_view_reads_traces_from_before_tokens_thinking(capsys):
     assert "llm_call" in capsys.readouterr().out
 
 
+def test_html_view_shows_tools_and_memories_and_escapes_them(capsys):
+    Path("traces").mkdir()
+    base = dict(step=1, status="ok", tokens_in=0, tokens_out=0, latency_ms=1, error=None)
+    recalled = dict(memory_id="m", score=0.5, signals={"semantic": 1}, content="User likes <script>tea")
+    tiers = dict(system=10, pinned=0, memories=20, summary=0, recent=70)
+    rows = [
+        base | dict(span="recall", data=[recalled]),
+        base | dict(span="context", data=tiers | {"recent": 170}),
+        base | dict(span="context", data=tiers),
+        base | dict(span="llm_call"),  # old traces have no data or tokens_thinking
+        base | dict(span="tool_call", status="error", error="a <b> c", data={"tool": "nope", "args": {}}),
+    ]
+    Path("traces/h.jsonl").write_text("\n".join(map(json.dumps, rows)))
+    view.main("h", html=True)
+    assert "h.html" in capsys.readouterr().out
+    page = Path("traces/h.html").read_text(encoding="utf-8")
+    assert "User likes &lt;script&gt;tea" in page and "<script" not in page
+    assert "semantic #1" in page and "a &lt;b&gt; c" in page and "tool_call failed" in page
+    assert "width:70.00%" in page and 'title="pinned' not in page  # last build sets the bar; empty tiers draw nothing
+
+
 def test_save_survives_a_briefly_locked_state_file(monkeypatch):
     real, failures = loop.os.replace, [PermissionError("locked")] * 2
 

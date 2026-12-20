@@ -23,6 +23,7 @@ class State(BaseModel):
     invalid_streak: int = 0
     messages: list[dict[str, Any]]  # turns not yet folded into summary
     summary: str = ""
+    sent: list[dict[str, Any]] = []  # what the latest LLM call was given, for the live page
     now: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))  # when the task started
     memories: list[tuple[float, str]] | None = None  # (score, line); None = not recalled yet for this task
     answer: str | None = None
@@ -79,6 +80,9 @@ def _think(state: State, max_steps: int) -> None:
 def _chat(state: State) -> llm.LLMResponse:
     for shrink in (False, True):
         messages, _ = assembler.build(state, shrink)
+        state.sent = messages
+        # saved now so the page can show it while the model answers; a call that gets interrupted must not count
+        _save(state.model_copy(update={"step": state.step - 1}))
         try:
             return llm.chat(
                 messages, list(tools.REGISTRY.values()), session_id=state.session_id, step=state.step

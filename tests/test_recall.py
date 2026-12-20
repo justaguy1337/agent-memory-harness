@@ -158,7 +158,8 @@ def test_hits_and_trace():
     span = json.loads(Path("traces/s.jsonl").read_text())
     assert (span["span"], span["status"]) == ("recall", "ok")
     expected = {"memory_id": result.memory["id"], "score": result.score, "signals": result.signals}
-    assert span["data"] == [expected | {"content": "User likes tea"}]
+    assert span["data"] == [expected | {"content": "User likes tea", "factors": result.factors, "outdated": False, "ended": []}]
+    assert set(result.factors) == {"match", "recency", "persistence"}
 
 
 def test_empty_store_makes_no_embedding_call(monkeypatch):
@@ -203,6 +204,17 @@ def test_outdated_label_follows_the_supersession_flag():
     for use, expected in ((recall.ALL, True), (recall.ALL - {"supersession"}, False)):
         lines = [assembler.memory_line(r.memory) for r in real_recall("Where do I live?", NOW, use=use)]
         assert any("outdated" in line for line in lines) is expected
+
+
+def test_partly_outdated_memory_says_which_parts_ended():
+    facts = (("User", "LIVES_IN", "Pune"), ("User", "WORKS_FOR", "Acme"), ("User", "ROLE", "backend developer"))
+    add("User lives in Pune and works at Acme as a backend developer", *facts)
+    add("User lives in Bangalore and works for Globex", ("User", "LIVES_IN", "Bangalore"), ("User", "WORKS_FOR", "Globex"))
+    lines = {r.memory["content"]: assembler.memory_line(r.memory) for r in real_recall("Where do I live?", NOW)}
+    old, new = sorted(lines.values(), key=len, reverse=True)
+    # the job title still holds, so the memory as a whole is not outdated
+    assert old.startswith("[semantic, 2025-05-01, outdated: lives in Pune, works for Acme; still true: role backend developer] User lives in Pune")
+    assert new.startswith("[semantic, 2025-05-01] User lives in Bangalore")
 
 
 def test_recall_failure_does_not_break_the_turn(fake, monkeypatch):

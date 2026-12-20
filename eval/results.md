@@ -16,7 +16,8 @@ Chat: `nvidia/nemotron-3.5-super-vl-120b-a12b`, embeddings: `gemini-embedding-00
 - Small sample: 20 questions, so one answer moves a category by a lot. Treat gaps as hints.
 - **Latency in this run is not reliable:** 9 to 14 of each config's 20 answers include waiting for the provider's rate
   limit. An earlier run with almost no waiting had medians of 0.8 s without memory and 2.4 to 3.0 s with it.
-  (Added by hand; `eval.run` rewrites this file.)
+- **Extraction has changed since this run** (quoted words required, temperature 0), so these scores may not match the
+  current code. (These two notes were added by hand; `eval.run` rewrites this file.)
 
 ## Example failures of `full`
 

@@ -6,6 +6,7 @@ import pytest
 from eval import run as evaluation
 from harness import llm
 from memory import ingest, recall, store
+from obs import trace
 from tests.conftest import real_ingest, real_recall
 from tests.fakes import FakeLLM, call, fake_embed, say
 
@@ -15,7 +16,7 @@ QUESTION = {
     "id": "current_state-1", "category": "current_state", "user": "ann", "question": "Where do I live?",
     "gold_keywords": ["oslo"], "gold_answer": "Oslo", "ask_at": "2025-02-01T00:00:00+00:00",
 }  # fmt: skip
-OSLO = {"content": "User lives in Oslo", "type": "semantic", "importance": 0.6, "triples": []}
+OSLO = {"content": "User lives in Oslo", "type": "semantic", "importance": 0.6, "quote": "I live in Oslo", "triples": []}
 
 
 @pytest.fixture
@@ -72,6 +73,65 @@ def test_api_failure_stops_and_the_next_run_resumes(fake):
     assert remaining.queue == []
 
 
+@pytest.fixture
+def pauses(monkeypatch):
+    slept = []
+    monkeypatch.setattr(evaluation.time, "sleep", slept.append)
+    return slept
+
+
+def test_rate_limit_pauses_and_resumes_by_itself(fake, pauses):
+    first, second = facts()
+    limit = llm.ChatError(429, "Too Many Requests")
+    answers = [say("Oslo")] * (len(evaluation.CONFIGS) - 1)
+    script = fake(first, limit, second, say("Oslo"), limit, *answers)
+    records = evaluation.resuming(lambda: evaluation.evaluate(USERS, [QUESTION]))
+    assert len(records) == len(evaluation.CONFIGS)
+    assert pauses == [evaluation.PAUSE_S] * 2  # once while ingesting, once while answering
+    assert script.queue == []
+
+
+def test_other_failures_do_not_pause(fake, pauses):
+    fake(*facts(), llm.ChatError(400, "code 429 in the body is not a rate limit"))
+    with pytest.raises(evaluation.ApiFailure):
+        evaluation.resuming(lambda: evaluation.evaluate(USERS, [QUESTION]))
+    assert pauses == []
+
+
+def test_daily_limit_stops_without_pausing(pauses):
+    error = "ClientError: 429 RESOURCE_EXHAUSTED. {'quotaId': 'EmbedContentRequestsPerDayPerUser-FreeTier'}"
+
+    def work():
+        raise evaluation.ApiFailure("ingesting ann message 1", error)
+
+    with pytest.raises(evaluation.ApiFailure, match="PerDay"):
+        evaluation.resuming(work)
+    assert pauses == []
+
+
+def test_gives_up_when_the_same_step_stays_rate_limited(fake, pauses):
+    fake(*[llm.ChatError(429, "daily limit")] * 50)
+    with pytest.raises(evaluation.ApiFailure, match="daily limit"):
+        evaluation.resuming(lambda: evaluation.evaluate(USERS, [QUESTION]))
+    assert len(pauses) == evaluation.MAX_PAUSES
+
+
+def test_latency_leaves_out_waits(fake, monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(evaluation.time, "perf_counter", lambda: now[0])
+
+    def answer_after_5_s_with_3_s_waiting(messages, tools=None, *, session_id="default", **_):
+        now[0] += 5
+        trace.emit(session_id, "llm_call", 1, data={"op": "chat", "waited_ms": 3000})
+        return say("Oslo")
+
+    fake(*facts())
+    evaluation.ingest_user(USERS["ann"])
+    monkeypatch.setattr(llm, "chat", answer_after_5_s_with_3_s_waiting)
+    records = evaluation.evaluate(USERS, [QUESTION])
+    assert [r["latency_ms"] for r in records] == [2000] * len(evaluation.CONFIGS)
+
+
 def test_failed_recall_is_an_api_failure_not_a_wrong_answer(fake, monkeypatch):
     fake(*facts(), *[say("no idea")] * 9)
     evaluation.ingest_user(USERS["ann"])
@@ -110,8 +170,7 @@ def test_real_data_is_well_formed():
         assert not evaluation.is_correct(q["question"], q["gold_keywords"])
 
 
-def test_judge_scores_once_per_distinct_answer(fake, monkeypatch):
-    monkeypatch.setattr(evaluation.time, "sleep", lambda s: None)
+def test_judge_scores_once_per_distinct_answer(fake):
     evaluation.CACHE.mkdir()
     records = [{"question_id": QUESTION["id"], "config": c, "answer": a} for c, a in [("a", "Oslo"), ("b", "Rome")]]
     fake(say("YES"), say("NO"))

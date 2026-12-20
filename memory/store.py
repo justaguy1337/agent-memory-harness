@@ -3,6 +3,7 @@
 import sqlite3
 import uuid
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -112,13 +113,30 @@ def add_edge(
     return edge_id
 
 
+def replaced_by(conn: sqlite3.Connection, edge_id: str) -> list[str]:
+    """Names of the destinations this edge made outdated, e.g. the old city."""
+    sql = "SELECT name FROM edges JOIN entities ON entities.id = dst_entity WHERE superseded_by = ? ORDER BY edges.rowid"
+    return [row["name"] for row in conn.execute(sql, (edge_id,))]
+
+
 def get_memory(conn: sqlite3.Connection, memory_id: str) -> sqlite3.Row | None:
     return conn.execute("SELECT * FROM memories WHERE id = ? AND forgotten_at IS NULL", (memory_id,)).fetchone()
 
 
 def edges_for_memory(conn: sqlite3.Connection, memory_id: str) -> list[sqlite3.Row]:
-    """Includes superseded edges, not forgotten ones."""
-    return conn.execute("SELECT * FROM edges WHERE memory_id = ? AND forgotten_at IS NULL", (memory_id,)).fetchall()
+    """Includes superseded edges, not forgotten ones. `dst` is the destination's name."""
+    sql = """SELECT edges.*, entities.name AS dst FROM edges JOIN entities ON entities.id = dst_entity
+             WHERE memory_id = ? AND forgotten_at IS NULL ORDER BY edges.rowid"""
+    return conn.execute(sql, (memory_id,)).fetchall()
+
+
+def split_parts(edges: list[Any]) -> dict[str, list[str]]:
+    """For a memory that is only partly true, what ended and what still holds, e.g. "lives in Pune". Else both empty."""
+    parts: dict[str, list[str]] = {"ended": [], "still_true": []}
+    for edge in edges:
+        text = f"{edge['relation'].lower().replace('_', ' ')} {edge['dst']}"
+        parts["ended" if edge["superseded_by"] else "still_true"].append(text)
+    return parts if all(parts.values()) else {"ended": [], "still_true": []}
 
 
 def edges_for_entities(conn: sqlite3.Connection, entity_ids: list[str]) -> list[sqlite3.Row]:

@@ -42,6 +42,7 @@ def memory(content="I like tea", type="semantic", importance=0.6, triples=(), **
         "type": type,
         "importance": importance,
         "confidence": 0.9,
+        "quote": "x",  # most tests extract from user("x")
         "triples": [{"current": True} | dict(zip(keys, t)) for t in triples],
         **extra,
     }
@@ -86,20 +87,27 @@ def superseded_by(conn, edge_id: str) -> str | None:
 
 
 def test_moved_cities(fake):
+    moved = "I moved from Pune to Bangalore in March 2025"
     fake(
-        save(memory("User lives in Pune", triples=[("User", "LIVES_IN", "Pune")])),
+        save(memory("User lives in Pune", quote="I live in Pune", triples=[("User", "LIVES_IN", "Pune")])),
         save(
             memory(
                 "User moved from Pune to Bangalore in March 2025",
                 type="episode",
                 event_time="2025-03-01",
+                quote=moved,
                 triples=[("User", "MOVED_TO", "Bangalore")],
             ),
-            memory("User lives in Bangalore", event_time="2025-03-01", triples=[("User", "LIVES_IN", "Bangalore")]),
+            memory(
+                "User lives in Bangalore",
+                event_time="2025-03-01",
+                quote=moved,
+                triples=[("User", "LIVES_IN", "Bangalore")],
+            ),
         ),
     )
     real_ingest(user("I live in Pune"), NOW)  # undated, so valid_from is later than the move below
-    real_ingest(user("I moved from Pune to Bangalore in March 2025"), NOW)
+    real_ingest(user(moved), NOW)
     assert [r[0] for r in rows("SELECT type FROM memories ORDER BY rowid")] == ["semantic", "episode", "semantic"]
     assert rows(EDGES) == [
         ("User", "LIVES_IN", "Pune", 1),
@@ -179,6 +187,33 @@ def test_invalid_memories_are_dropped_and_traced(fake):
     (span,) = [json.loads(line) for line in Path("traces/s.jsonl").read_text().splitlines()]
     assert (span["span"], span["status"], span["data"]["memories"]) == ("extract", "ok", 1)
     assert [d.split(":")[0] for d in span["data"]["dropped"]] == ["type", "importance", "event_time"]
+
+
+@pytest.mark.parametrize(
+    ("message", "quote", "kept"),
+    [
+        ("I live in Pune and work at Acme.", "I live in Pune", True),
+        ("I live in Pune and work at Acme.", "i work at acme", True),  # seen live: leaves out words in between
+        ("我住在浦那，喜欢喝茶", "喜欢喝茶", True),  # no spaces between words
+        ("I started learning Rust. Where do I live?", "I live in Warsaw.", False),  # seen live: made up with its quote
+        ("I started learning Rust. Where do I live?", "Where do I live?", False),  # seen live: "in an unknown location"
+        ("I really like filter coffee.", "...", False),
+        ("I really like filter coffee.", None, False),
+    ],
+)
+def test_memory_needs_words_the_user_wrote(fake, message, quote, kept):
+    fake(save(memory("a fact", quote=quote)))
+    memories, dropped = extract.extract(user(message), NOW)
+    assert (len(memories), len(dropped)) == ((1, 0) if kept else (0, 1))
+    assert all(reason.startswith("quote:") for reason in dropped)
+
+
+def test_extraction_is_not_random_until_a_retry(monkeypatch):
+    temperatures = []
+    replies = iter([say("no call"), save()])
+    monkeypatch.setattr(llm, "chat", lambda *a, temperature=None, **k: temperatures.append(temperature) or next(replies))
+    extract.extract(user("x"), NOW)
+    assert temperatures == [0, None]  # the same request at 0 would get the same unusable reply
 
 
 def test_bad_triple_is_dropped_but_its_memory_is_kept(fake):
@@ -279,7 +314,7 @@ def test_failure_while_storing_leaves_no_partial_rows(fake, monkeypatch):
 
 def test_turn_is_remembered_through_the_loop(fake, monkeypatch):
     monkeypatch.setattr(ingest, "ingest", real_ingest)
-    llm_calls = fake(say("Nice!"), save(memory("User likes tea")))
+    llm_calls = fake(say("Nice!"), save(memory("User likes tea", quote="I like tea")))
     assert run("I like tea", "s").answer == "Nice!"
     assert rows("SELECT session_id, content FROM memories") == [("s", "User likes tea")]
     extraction_request = llm_calls.seen[1][-1]["content"]

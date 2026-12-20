@@ -1,0 +1,160 @@
+:root {
+  color-scheme: light;
+  --paper: oklch(97.8% 0 0); --raised: oklch(99.5% 0 0); --deep: oklch(94% 0 0);
+  --ink: oklch(20% 0 0); --muted: oklch(46% 0 0); --rule: oklch(13% 0 0 / .1); --edge: oklch(13% 0 0 / .45);
+  --night: oklch(17% 0 0); --night-raised: oklch(24% 0 0); --night-text: oklch(93% 0 0);
+  --night-muted: oklch(72% 0 0); --night-edge: oklch(100% 0 0 / .28);
+  --amber: oklch(84% .19 80.46); --amber-tint: oklch(95.5% .05 88); --on-amber: oklch(16% .018 95);
+  --teal-ink: oklch(43% .074 188); --error: oklch(48% .17 28); --night-error: oklch(80% .11 28);
+  /* tiers: any two that can touch stay distinct for color-blind readers */
+  --system: #a9a9a9; --pinned: #5f5f5f; --memories: #00b894; --summary: #f47230; --recent: #257de0;
+  --sans: "Albert Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  --mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, Consolas, monospace;
+  --ease: cubic-bezier(.16, 1, .3, 1);
+}
+* { box-sizing: border-box; margin: 0 }
+::selection { background: var(--amber); color: var(--on-amber) }
+body { display: grid; grid-template-columns: minmax(320px, 2fr) minmax(0, 3fr); height: 100dvh; background: var(--paper);
+  color: var(--ink); font: 400 1rem/1.5 var(--sans) }
+button, textarea { font: inherit; color: inherit }
+button { cursor: pointer }
+button:disabled { cursor: not-allowed }
+:focus-visible { outline: 2px solid var(--teal-ink); outline-offset: 2px }
+.chat :focus-visible { outline-color: var(--amber) }
+h1 { font-size: 1.0625rem; font-weight: 600 }
+h2 { font-size: 1.1875rem; font-weight: 600; line-height: 1.3 }
+
+/* chat */
+.chat { display: flex; flex-direction: column; min-height: 0; background: var(--night); color: var(--night-text);
+  scrollbar-color: var(--night-edge) transparent }
+.chat header { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; justify-content: space-between;
+  padding: 14px 20px; border-bottom: 1px solid var(--night-edge) }
+.chat button { border: 1px solid var(--night-edge); border-radius: 3px; background: transparent; padding: 7px 12px;
+  font-size: .9375rem; transition: background .15s, border-color .15s }
+.chat button:hover:not(:disabled) { background: var(--night-raised); border-color: var(--night-muted) }
+.chat button:disabled { opacity: .5 }
+#log { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 24px 20px }
+.who { margin-bottom: 6px; color: var(--night-muted); font-size: .875rem }
+.chat .message { display: block; width: 100%; padding: 11px 14px; border-radius: 8px; background: var(--night-raised);
+  text-align: left; font-size: 1rem; white-space: pre-wrap; overflow-wrap: anywhere }
+.chat .message[aria-pressed=true] { border-color: var(--amber) }
+.answer { margin: 18px 0 32px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 68ch }
+.answer .wait { color: var(--night-muted) }
+.answer .error { color: var(--night-error) }
+.intro { max-width: 46ch }
+.intro p { margin-bottom: 18px }
+.intro li { margin-bottom: 8px }
+.intro ol { padding: 0; list-style: none }
+.intro button { width: 100%; text-align: left; padding: 11px 14px }
+form { padding: 14px 20px 18px; border-top: 1px solid var(--night-edge) }
+label { display: block; margin-bottom: 6px; color: var(--night-muted); font-size: .875rem }
+.composer { display: flex; gap: 8px; align-items: stretch }
+textarea { flex: 1; min-width: 0; resize: none; padding: 10px 12px; border: 1px solid var(--night-edge); border-radius: 3px;
+  background: var(--night-raised); caret-color: var(--amber) }
+textarea::placeholder { color: var(--night-muted) }
+.chat #send { border-color: var(--amber); background: var(--amber); color: var(--on-amber); font-weight: 600; padding: 0 18px }
+.chat #send:hover:not(:disabled) { background: oklch(88% .17 85) }
+#problem { color: var(--night-error); font-size: .9375rem }
+#problem:not(:empty) { margin-top: 8px }
+
+/* canvas */
+.canvas { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 24px clamp(20px, 3vw, 44px) 64px; scrollbar-color: var(--edge) transparent }
+.canvas section { margin-top: 40px }
+#about { color: var(--muted) }
+#about q { color: var(--ink); overflow-wrap: anywhere }
+.head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-bottom: 10px; min-height: 28px }
+.tag { padding: 2px 8px; border-radius: 2px; background: var(--amber); color: var(--on-amber); font-size: .875rem; font-weight: 500 }
+.tag:empty { display: none }
+.count, .note { color: var(--muted) }
+.note { max-width: 68ch }
+.note + *, .rows + .note { margin-top: 12px }
+.error { color: var(--error); overflow-wrap: anywhere }
+.mono { font-family: var(--mono); font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
+.rows { list-style: none; padding: 0; border-top: 1px solid var(--rule) }
+.rows > li { padding: 11px 0; border-bottom: 1px solid var(--rule) }
+.rows.fresh > li { animation: arrive .35s var(--ease) backwards; animation-delay: calc(var(--i) * 40ms) }
+@keyframes arrive { from { opacity: 0; transform: translateY(6px) } }
+.line { display: flex; gap: 4px 16px; justify-content: space-between; align-items: baseline }
+.line > :first-child { min-width: 0; overflow-wrap: anywhere }
+.line > :last-child { flex: none }
+.outdated .text { color: var(--muted); text-decoration: line-through }
+.badge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge); border-radius: 2px; font-size: .8125rem }
+.new { background: var(--amber-tint) }
+.rows > li.new { padding-inline: 10px; margin-inline: -10px }
+
+/* pages: one per message */
+.steps { display: flex; gap: 10px; align-items: center; margin-bottom: 14px }
+.steps[hidden] { display: none }
+.steps button { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid var(--edge); border-radius: 3px; background: var(--raised); transition: background .15s }
+.steps button:hover:not(:disabled) { background: var(--deep) }
+.steps button:disabled { opacity: .4 }
+.steps input { flex: 1; min-width: 0; height: 36px; accent-color: var(--ink); cursor: pointer }
+.which { overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+#pages q { overflow-wrap: anywhere }
+.pages { position: relative; display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: flex-end; max-height: 230px; overflow-y: auto; margin: 14px 0 8px; padding: 3px }
+.pages + .note { font-size: .9375rem }
+.page { display: grid; justify-items: center; gap: 4px; min-width: 44px; padding: 6px 4px 2px; border: 1px solid transparent; border-radius: 3px;
+  background: none; color: var(--muted); font-size: .8125rem; font-variant-numeric: tabular-nums }
+.page:hover { background: var(--deep) }
+.page[aria-pressed=true] { border-color: var(--ink); color: var(--ink); font-weight: 600 }
+.mini { display: grid; width: 30px; background: var(--raised); box-shadow: 0 1px 3px oklch(13% 0 0 / .22) }
+.mini i { display: block }
+
+/* memories on the left, the page they end up on at the right */
+.stage { position: relative; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); column-gap: clamp(48px, 7vw, 104px); margin-top: 36px }
+.canvas .stage section { margin-top: 0 }
+#links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none }
+#links path { fill: none; stroke: var(--memories); stroke-linecap: round; transition: opacity .15s }
+#links .outdated { stroke: var(--system) }
+.pointing #links path:not(.on) { opacity: .15 }
+.memories { display: grid; gap: 4px; padding: 0; list-style: none }
+.memory > summary { display: block; padding: 0 0 12px; cursor: pointer }
+.memory .text { display: block; overflow-wrap: anywhere }
+.memory:hover .text, .memory[open] .text { font-weight: 600 }
+.memory > p { margin: 0 0 2px }
+.memory > p:last-child { margin-bottom: 18px }
+.sheet { position: relative; background: var(--raised); font-size: .8125rem; line-height: 1.45;
+  box-shadow: 0 1px 2px oklch(13% 0 0 / .1), 0 10px 28px oklch(13% 0 0 / .12) }
+.sheet + .note { margin-top: 16px }
+.sheet.blank { min-height: 320px; padding: 16px; font-size: 1rem }
+.part { padding: 7px 14px 10px; overflow-wrap: anywhere; background: color-mix(in oklab, var(--tier) var(--mix, 16%), var(--raised)) }
+.part.system { --tier: var(--system) } .part.pinned { --tier: var(--pinned); --mix: 24% } .part.memories { --tier: var(--memories); --mix: 20% }
+.part.summary { --tier: var(--summary) } .part.recent { --tier: var(--recent); --mix: 11% }
+.label { display: flex; flex: none; gap: 10px; justify-content: space-between }
+.label b { margin-right: auto; font-weight: 600 }
+.label span { font-variant-numeric: tabular-nums }
+.label button { padding: 0; border: 0; background: none; color: var(--ink); text-decoration: underline; text-underline-offset: 3px }
+.part:not(.open):is(.system, .summary, .recent) .body > p:not(.since) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
+.open .body { white-space: pre-wrap }
+.part.pinned .body { font-size: 1rem; font-weight: 600 }
+.part.recent p + p { margin-top: 6px }
+.placed { margin-inline: -14px; padding: 1px 14px }
+.placed.on { background: var(--memories); color: var(--ink) }
+.placed.outdated.on { background: var(--system) }
+.part.recent .body > .since { display: flex; gap: 10px; align-items: center; margin-top: 10px }
+.since::before, .since::after { content: ""; flex: 1; border-top: 1px solid var(--ink) }
+.since span { padding: 1px 8px; background: var(--amber); color: var(--on-amber); font-weight: 500 }
+.sheet.arriving { animation: unroll .7s var(--ease) }
+@keyframes unroll { from { clip-path: inset(0 -40px 100% -40px) } to { clip-path: inset(0 -40px -40px -40px) } }
+#links.arriving path { stroke-dasharray: 1; animation: reach .6s var(--ease) backwards; animation-delay: calc(.25s + var(--i) * 60ms) }
+@keyframes reach { from { stroke-dashoffset: 1 } }
+
+/* facts */
+.facts > div { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); column-gap: clamp(48px, 7vw, 104px); align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--rule) }
+.facts dt { color: var(--muted); overflow-wrap: anywhere }
+.facts dd { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 1.1875rem; font-weight: 600; overflow-wrap: anywhere }
+.facts s { color: var(--muted); font-weight: 400 }
+.value.new { padding: 0 6px; margin-inline: -6px }
+.facts + .note { margin-top: 14px }
+.sentences { margin-top: 14px }
+.sentences summary { cursor: pointer; margin-bottom: 10px }
+
+@media (max-width: 820px) {
+  body { display: block; height: auto }
+  .chat { height: 72dvh }
+  .canvas { overflow: visible }
+  .stage { grid-template-columns: minmax(0, 1fr); row-gap: 36px }
+  #links { display: none }
+  .facts > div { column-gap: 16px }
+}
+@media (prefers-reduced-motion: reduce) { *, *::before { animation: none !important; transition: none !important } }

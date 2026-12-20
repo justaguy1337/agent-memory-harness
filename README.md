@@ -3,8 +3,6 @@
 A minimal LLM agent whose context window is assembled by a from-scratch, bi-temporal, append-only memory engine, with
 an ablation that measures how much each part of recall helps.
 
-![Demo](docs/demo.gif)
-
 ## The problem
 
 Flat vector RAG ranks text by similarity, so "I live in Pune" and "I live in Bangalore" look equally good and nothing
@@ -34,7 +32,8 @@ One turn:
 1. Recall runs once for the user's message and returns up to 8 memories.
 2. The assembler fits system prompt, task, memories, summary and recent turns into the token budget.
 3. The loop calls the model, runs the tools it asks for and feeds results or errors back, until it answers.
-4. The user's message is turned into typed memories and entity links, and stored in one transaction.
+4. The user's message is turned into typed memories and entity links, and stored in one transaction. A memory is dropped
+   unless it quotes words the user wrote, because the model sometimes invents facts.
 5. Every model call, tool call, recall and context build is written to a JSONL trace.
 
 Module map, schema and all rules: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -46,7 +45,7 @@ Module map, schema and all rules: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 Each fact has the time it became true (`event_time`, `valid_from`) and the time it was learned (`recorded_at`). SQLite
 triggers reject edits to a memory's content and reject deletes. When a new fact contradicts a single-valued relation
 (`LIVES_IN`, `WORKS_FOR`, `ROLE`, `USES_PRIMARY`), the old link gets `superseded_by` and stays available for questions
-about the past.
+about the past. A memory that is only partly outdated keeps its score, and the model is told which part ended.
 
 ### Four-signal recall, fused with RRF
 
@@ -83,8 +82,12 @@ Nothing is deleted: events fade quickly, stable facts slowly, and memories that 
 ### Tool repair, retries and fail-open memory
 
 - Tool arguments are validated with pydantic. Errors go back to the model, which gets 2 repair attempts.
+- Chat requests start at least 2 s apart (`MIN_GAP_S` in `harness/llm.py`) to avoid bursts. This does not prevent every 429:
+  in one test the provider refused some calls even at 6 s apart, so the retries below still matter.
 - Model calls retry up to 4 times on 429, 5xx and dropped connections, with exponential backoff and jitter. Waits for a 429 add
-  up to 60 s, enough for a per-minute limit to reset.
+  up to 60 s, enough for a per-minute limit to reset. If the provider says how long to wait, that is used instead; above
+  60 s the call fails at once.
+- Traced latency leaves out these waits; they are recorded separately as `waited_ms`.
 - If recall or extraction fails, the error is traced and the turn continues without memory.
 
 ## Results
@@ -108,11 +111,15 @@ Ignore the latency column: about half the answers include waiting for the provid
 [eval/results.md](eval/results.md). The questions were written before the first run and never changed, but two
 extraction bugs found through that run were fixed before this one (`full` scored 85% before, `vector_only` 80%).
 
+**These scores are from before the latest extraction changes** (quoted words required, temperature 0) and have not been
+measured again since.
+
 ## Sample trace
 
 `python -m obs.view <session_id>` for session 3 of the moved-cities demo, first two of its four questions: "Where do I
 live?" and "Where did I live before?". The second asks about the past, so the penalty is off and Pune moves up.
-The last five columns are tokens per context tier. Latencies include waits for the provider's rate limit (the 61 s call is one).
+The last five columns are tokens per context tier. This trace was recorded when latencies still included
+waits for the provider's rate limit (the 61 s call is one).
 
 ```
 step  span       status  tokens_in  tokens_out  tokens_thinking  latency_ms  error  system  pinned  memories  summary  recent
@@ -169,10 +176,15 @@ GEMINI_API_KEY=your-key
 bash scripts/demo.sh                          # 3 dated sessions, 4 questions, then the trace
 python main.py "I live in Pune"               # one message; remembered in data/memory.db
 python main.py "Where do I live?"             # a new session that recalls it
+python -m live.server                         # chat with memory shown beside it, at http://localhost:8765
 python -m obs.view <session_id>               # trace of any run
+python -m obs.view <session_id> --html        # the same trace as a web page, traces/<session_id>.html
 python scripts/long_session.py                # 150 turns within a 2000-token budget
-python -m eval.run --judge                    # the ablation; run again to resume after a rate limit
+python -m eval.run --judge                    # the ablation; pauses on rate limits and resumes by itself
 ```
+
+The live page shows each message as it is handled: which memories were looked up and how each score was reached, what
+was sent to the model, and which facts were saved or replaced. It shares `data/memory.db` with `main.py`.
 
 On Windows, run `demo.sh` from Git Bash. What you tell the agent is stored unencrypted in `data/`, `state/` and
 `traces/`, and is sent to NVIDIA and Google.
@@ -186,4 +198,5 @@ On Windows, run `demo.sh` from Git Bash. What you tell the agent is stored unenc
 - Secrets are caught by keyword, so one that is never called a password or key can be stored.
 - The evaluation is small. Telling the recall variants apart needs more memories and harder questions.
 - Two hosted providers with free-tier limits. Calls wait out a rate limit, so the demo can take a few minutes; if it
-  still prints `429`, run it again later.
+  still prints `429`, run it again later. Google's free tier also allowed 1,000 embedding requests a day in December
+  2026; once they are used up, the agent answers without memory and saves nothing until the quota resets.

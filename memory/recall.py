@@ -35,9 +35,10 @@ TIME_CUE = re.compile(
 
 
 class RecallResult(NamedTuple):
-    memory: dict[str, Any]  # the row without its embedding, plus "outdated"
+    memory: dict[str, Any]  # the row without its embedding, plus "outdated", "ended" and "still_true"
     score: float
     signals: dict[str, int]  # signal name -> rank, starting at 1
+    factors: dict[str, float]  # what was multiplied into the score
 
 
 def recall(
@@ -65,7 +66,15 @@ def recall(
             latency_ms=round((time.perf_counter() - start) * 1000),
             error=error,
             data=[
-                {"memory_id": r.memory["id"], "score": r.score, "signals": r.signals, "content": r.memory["content"]}
+                {
+                    "memory_id": r.memory["id"],
+                    "score": r.score,
+                    "signals": r.signals,
+                    "content": r.memory["content"],
+                    "factors": r.factors,
+                    "outdated": r.memory["outdated"],
+                    "ended": r.memory["ended"],
+                }
                 for r in results
             ],
         )
@@ -98,17 +107,21 @@ def _search(
 
     penalize = "supersession" in use and window is None and not PAST_CUE.search(query)
     results = []
-    for memory_id, score in rrf(ranked).items():
+    for memory_id, match in rrf(ranked).items():
         memory = memories[memory_id]
         del memory["embedding"]
         edges = store.edges_for_memory(conn, memory_id) if "supersession" in use else []
         memory["outdated"] = bool(edges) and all(e["superseded_by"] for e in edges)
-        score *= 1 + 0.1 * math.exp(-_age_days(memory["recorded_at"], now) / 180)
-        score *= 0.5 + (_persistence(memory, now) if "decay" in use else 0)
+        memory.update(store.split_parts(edges))
+        factors = {
+            "match": match,
+            "recency": 1 + 0.1 * math.exp(-_age_days(memory["recorded_at"], now) / 180),
+            "persistence": 0.5 + (_persistence(memory, now) if "decay" in use else 0),
+        }
         if penalize and memory["outdated"]:
-            score *= 0.3
+            factors["outdated"] = 0.3
         signals = {name: ids.index(memory_id) + 1 for name, ids in ranked.items() if memory_id in ids}
-        results.append(RecallResult(memory, score, signals))
+        results.append(RecallResult(memory, math.prod(factors.values()), signals, factors))
     return sorted(results, key=lambda r: r.score, reverse=True)
 
 

@@ -14,10 +14,14 @@ MAX_RETRIES = 2
 # if untrusted users appear. Needed in code because the store is append-only: a saved secret stays.
 CREDENTIAL = re.compile(r"password|passcode|passphrase|credential|api[\W_]*key|(secret|private|access)[\W_]*(key|token)", re.I)
 
+WH_QUESTION = re.compile(r"\s*(who|what|when|where|which|why|how)\b.*\?\s*", re.I | re.S)
+
 PROMPT = """You extract long-term memories from a conversation turn. Call save_memories once.
 
 What to save:
 - Only facts the conversation itself states. Never guesses, general knowledge or anything from these instructions.
+- Each memory needs a quote: the exact words of the conversation that state it. If there are none, it is a guess:
+  leave it out.
 - A question states nothing: for "Where do I ...?" or "What happened ...?" save an empty list. Never save that the
   user asked something, or that something is unknown. A message can hold both; then save only the stated facts.
 - Never passwords, API keys or other secrets, and not that the user shared one.
@@ -38,6 +42,7 @@ How to write triples (src, relation, dst):
 - Entities are short names; the user is always "User". Relations are UPPER_SNAKE_CASE.
 - Use exactly LIVES_IN, WORKS_FOR, ROLE and USES_PRIMARY for home, employer, job title and main tool, also for past
   ones (never LIVED_IN or WORKED_FOR).
+- A person's name is NAME, e.g. (User, NAME, <name>). It is never a ROLE: that is only for a job title.
 - current: is this still true now? "I live in <city>" is (User, LIVES_IN, <city>, current=true). "In <year> I lived
   in <city>" or "I used to live in <city>" is (User, LIVES_IN, <city>, current=false).
 - For a change, put the new state's triple on the semantic memory, e.g. (User, LIVES_IN, <new city>), and the
@@ -61,12 +66,28 @@ class Triple(BaseModel):
 
 
 class ExtractedMemory(BaseModel):
+    # first, so the model looks for the words before it writes the memory
+    quote: str = Field(description="the exact words of the conversation that state this, copied verbatim")
     content: str = Field(min_length=1)
     type: Literal["episode", "semantic", "viewpoint"]
     importance: Literal[0.3, 0.6, 0.9]
     confidence: float = Field(default=1.0, ge=0, le=1, description="how sure you are that this is true")
     event_time: str | None = Field(default=None, validate_default=True, description="YYYY-MM-DD, or omit")
     triples: list[Triple] = []
+
+    @field_validator("quote")
+    @classmethod
+    def _is_in_the_conversation(cls, value: str, info: ValidationInfo) -> str:
+        # The model sometimes invents a fact, quote included. Compares words, since it also leaves out those in between.
+        # shortcut: a guess with a real but unrelated quote passes, check each memory against its quote if that happens
+        said = info.context["said"].casefold()
+        quote = value.casefold()
+        words = set(re.findall(r"\w+", quote))
+        if not words or not (quote in said or words <= set(re.findall(r"\w+", said))):
+            raise ValueError("not in the conversation, so the memory may be made up")
+        if WH_QUESTION.fullmatch(value):
+            raise ValueError("a question states nothing")
+        return value
 
     @field_validator("event_time")
     @classmethod
@@ -109,9 +130,15 @@ def extract(
         {"role": "system", "content": PROMPT},
         {"role": "user", "content": f"Current time: {iso_utc(now)}\n\nConversation:\n{transcript}"},
     ]
-    for _ in range(1 + MAX_RETRIES):
+    for attempt in range(1 + MAX_RETRIES):
         response = llm.chat(
-            messages, [SAVE_MEMORIES], tool_choice=SAVE_MEMORIES.name, session_id=session_id, step=step
+            messages,
+            [SAVE_MEMORIES],
+            tool_choice=SAVE_MEMORIES.name,
+            # facts need no variety, and randomness made some up; a retry needs it to get a different reply
+            temperature=0 if attempt == 0 else None,
+            session_id=session_id,
+            step=step,
         )
         items = _items(response)
         if items is not None:
@@ -119,11 +146,12 @@ def extract(
     else:
         raise ValueError(f"no usable save_memories call (finish_reason={response.finish_reason})")
 
+    context = {"now": now, "said": "\n".join(str(t["content"]) for t in turns)}
     memories: list[ExtractedMemory] = []
     dropped: list[str] = []
     for item in items:
         try:
-            memories.append(ExtractedMemory.model_validate(item, context={"now": now}))
+            memories.append(ExtractedMemory.model_validate(item, context=context))
         except ValidationError as e:
             errors = e.errors()
             dropped.append(f"{'.'.join(map(str, errors[0]['loc']))}: {errors[0]['msg']}")
@@ -135,7 +163,7 @@ def extract(
                 continue
             item = {**item, "triples": [t for i, t in enumerate(item["triples"]) if i not in bad]}
             try:
-                memories.append(ExtractedMemory.model_validate(item, context={"now": now}))
+                memories.append(ExtractedMemory.model_validate(item, context=context))
             except ValidationError:
                 pass  # the remaining content looks like a credential
     return memories, dropped

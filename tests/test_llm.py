@@ -1,10 +1,12 @@
 import json
+from datetime import UTC, datetime, timedelta
+from email.utils import format_datetime
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx2
 import pytest
-from google.genai import types
+from google.genai import errors, types
 
 from harness import llm, tools
 
@@ -31,7 +33,7 @@ REPLY = {
 
 @pytest.fixture
 def api(monkeypatch):
-    """Real HTTP client over a fake transport. `queue` holds (status, body) pairs or exceptions."""
+    """Real HTTP client over a fake transport. `queue` holds (status, body[, headers]) tuples or exceptions."""
     fake = SimpleNamespace(queue=[], requests=[])
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -39,11 +41,28 @@ def api(monkeypatch):
         item = fake.queue.pop(0)
         if isinstance(item, Exception):
             raise item
-        return httpx2.Response(item[0], json=item[1])
+        return httpx2.Response(item[0], json=item[1], headers=item[2] if len(item) > 2 else None)
 
     client = httpx2.Client(base_url=llm.CHAT_URL, transport=httpx2.MockTransport(handler))
     monkeypatch.setattr(llm, "_nvidia", lambda: client)
     monkeypatch.setattr(llm.time, "sleep", lambda s: None)
+    monkeypatch.setattr(llm, "MIN_GAP_S", 0)  # pacing has its own tests
+    return fake
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    """Time that only passes by sleeping. Records every sleep."""
+    fake = SimpleNamespace(now=1000.0, sleeps=[])
+
+    def sleep(seconds: float) -> None:
+        fake.sleeps.append(seconds)
+        fake.now += seconds
+
+    monkeypatch.setattr(llm.time, "sleep", sleep)
+    monkeypatch.setattr(llm.time, "perf_counter", lambda: fake.now)
+    monkeypatch.setattr(llm.random, "random", lambda: 0.0)
+    monkeypatch.setattr(llm, "_next_chat_at", 0.0)
     return fake
 
 
@@ -95,6 +114,56 @@ def test_rate_limits_are_waited_out_but_other_errors_are_not(api, monkeypatch, c
     assert shortest <= sum(waits) <= longest
 
 
+def test_chat_calls_keep_a_minimum_gap(api, clock, monkeypatch):
+    monkeypatch.setattr(llm, "MIN_GAP_S", 2)
+    api.queue = [(200, REPLY)] * 3
+    chat()
+    assert clock.sleeps == []  # the first call goes out at once
+    clock.now += 0.5
+    chat()
+    assert clock.sleeps == [1.5]  # only what is left of the gap
+    clock.now += 10
+    chat()
+    assert clock.sleeps == [1.5]
+
+
+def test_waits_are_traced_apart_from_the_latency(api, clock, monkeypatch):
+    monkeypatch.setattr(llm, "MIN_GAP_S", 2)
+    monkeypatch.setattr(llm, "_next_chat_at", clock.now + 2)
+    api.queue = [(429, {}), (200, REPLY)]
+    chat()
+    assert clock.sleeps == [2, 4]  # pacing, then the first 429 wait, which already covers the gap
+    assert (span()["latency_ms"], span()["data"]["waited_ms"]) == (0, 6000)
+
+
+@pytest.mark.parametrize("code", [429, 503])
+def test_waits_as_long_as_the_server_asks(api, clock, code):
+    api.queue = [(code, {}, {"Retry-After": "17"}), (200, REPLY)]
+    chat()
+    assert clock.sleeps == [17]
+
+
+def test_retry_after_may_be_a_date(api, clock):
+    at = format_datetime(datetime.now(UTC) + timedelta(seconds=30), usegmt=True)
+    api.queue = [(429, {}, {"Retry-After": at}), (200, REPLY)]
+    chat()
+    assert 25 <= clock.sleeps[0] <= 30
+
+
+@pytest.mark.parametrize("value", ["soon", "-5", "nan", "Wed, 21 Oct 2015 07:28:00 GMT"])
+def test_unusable_retry_after_falls_back_to_backoff(api, clock, value):
+    api.queue = [(429, {}, {"Retry-After": value}), (200, REPLY)]
+    chat()
+    assert clock.sleeps == [4]
+
+
+def test_gives_up_at_once_when_the_server_asks_for_a_very_long_wait(api, clock):
+    api.queue = [(429, {}, {"Retry-After": "3600"})]
+    with pytest.raises(llm.ChatError):
+        chat()
+    assert clock.sleeps == []
+
+
 def test_does_not_retry_bad_request_and_reports_the_body(api):
     api.queue = [(400, {"detail": "bad schema"})]
     with pytest.raises(llm.ChatError, match="bad schema"):
@@ -139,6 +208,37 @@ def test_tool_choice_forces_one_tool(api):
     chat()
     assert api.requests[0]["tool_choice"] == {"type": "function", "function": {"name": "calculator"}}
     assert "tool_choice" not in api.requests[1]
+
+
+def test_temperature_is_sent_only_when_given(api):
+    api.queue = [(200, REPLY), (200, REPLY)]
+    llm.chat([{"role": "user", "content": "x"}], temperature=0)
+    llm.chat([{"role": "user", "content": "x"}])
+    assert api.requests[0]["temperature"] == 0
+    assert "temperature" not in api.requests[1]
+
+
+def google_limit(*details: dict) -> errors.ClientError:
+    return errors.ClientError(429, {"error": {"code": 429, "status": "RESOURCE_EXHAUSTED", "details": list(details)}})
+
+
+@pytest.mark.parametrize(
+    "details, sleeps",
+    [
+        ([{"@type": "type.googleapis.com/google.rpc.Help"}, {"retryDelay": "54904s"}], []),  # daily limit
+        ([{"retryDelay": "17.5s"}], [17.5] * 4),
+        ([], [4, 8, 16, 32]),
+    ],
+)
+def test_embed_waits_as_long_as_google_asks(clock, monkeypatch, details, sleeps):
+    def refuse(**_):
+        raise google_limit(*details)
+
+    monkeypatch.setattr(llm, "_gemini", lambda: SimpleNamespace(models=SimpleNamespace(embed_content=refuse)))
+    with pytest.raises(errors.ClientError):
+        llm.embed(["a"], session_id="s")
+    assert clock.sleeps == sleeps
+    assert span()["data"]["retries"] == len(sleeps)
 
 
 def test_embed_returns_one_vector_per_text_and_is_traced(monkeypatch):

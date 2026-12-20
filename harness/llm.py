@@ -3,8 +3,11 @@
 import json
 import os
 import random
+import re
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -25,12 +28,19 @@ EMBED_MODEL = "gemini-embedding-001"
 THINKING = False  # Nemotron reasons by default, which costs tokens and time on every call
 MAX_RETRIES = 4
 TIMEOUT_S = 60
+# Avoids bursts but not every 429: in a test on 2026-12-20, NVIDIA refused calls even 6 s apart, so retries matter.
+# shortcut: the gap is kept per process, upgrade when several processes call the API in parallel
+MIN_GAP_S = 2.0  # between the starts of two chat requests: at most 30 a minute
+MAX_RETRY_AFTER_S = 60  # if the server asks for a longer wait, give up instead of hanging
+
+_next_chat_at = 0.0  # on the time.perf_counter clock
 
 
 class ChatError(Exception):
-    def __init__(self, code: int, body: str) -> None:
+    def __init__(self, code: int, body: str, retry_after: float | None = None) -> None:
         super().__init__(f"{code}: {body}")
         self.code = code
+        self.retry_after = retry_after  # seconds
 
 
 class ToolCall(BaseModel):
@@ -60,10 +70,11 @@ def chat(
     tools: "list[Tool] | None" = None,
     *,
     tool_choice: str | None = None,
+    temperature: float | None = None,
     session_id: str = "default",
     step: int = 0,
 ) -> LLMResponse:
-    """tool_choice: name of the one tool the model must call."""
+    """tool_choice: name of the one tool the model must call. temperature: 0 = least random, None = provider default."""
     payload: dict[str, Any] = {
         "model": CHAT_MODEL,
         "messages": _to_openai(messages),
@@ -83,12 +94,15 @@ def chat(
         ]
     if tool_choice:
         payload["tool_choice"] = {"type": "function", "function": {"name": tool_choice}}
+    if temperature is not None:
+        payload["temperature"] = temperature
     return _traced(
         lambda: _parse(_post(payload)),
         lambda r: (r.tokens_in, r.tokens_out, r.tokens_thinking),
         {"op": "chat", "model": CHAT_MODEL},
         session_id,
         step,
+        pace=_pace,
     )
 
 
@@ -110,12 +124,14 @@ def _traced[T](
     data: dict[str, Any],
     session_id: str,
     step: int,
+    pace: Callable[[], float] = lambda: 0.0,
 ) -> T:
-    """Run fn with retries and emit exactly one llm_call span for it."""
+    """Run fn with retries and emit exactly one llm_call span for it. Its latency leaves out our own waits."""
     start = time.perf_counter()
-    retries, error, tokens = 0, None, (0, 0, 0)
+    retries, error, tokens, waited = 0, None, (0, 0, 0), 0.0
     try:
         while True:
+            waited += pace()
             try:
                 result = fn()
                 tokens = usage(result)
@@ -126,7 +142,8 @@ def _traced[T](
                     raise
                 # rate limits reset after about a minute, so those waits add up to 60 s instead of 15
                 first_wait = 4 if getattr(e, "code", None) == 429 else 1
-            time.sleep(first_wait * 2**retries + random.random())
+                asked = _asked_wait(e)
+            waited += _sleep((first_wait * 2**retries if asked is None else asked) + random.random())
             retries += 1
     finally:
         trace.emit(
@@ -136,13 +153,51 @@ def _traced[T](
             tokens_in=tokens[0],
             tokens_out=tokens[1],
             tokens_thinking=tokens[2],
-            latency_ms=round((time.perf_counter() - start) * 1000),
+            latency_ms=round((time.perf_counter() - start - waited) * 1000),
             error=error,
-            data=data | {"retries": retries},
+            data=data | {"retries": retries, "waited_ms": round(waited * 1000)},
         )
 
 
+def _sleep(seconds: float) -> float:
+    """Returns the seconds that really passed."""
+    start = time.perf_counter()
+    time.sleep(seconds)
+    return time.perf_counter() - start
+
+
+def _pace() -> float:
+    """Wait until the next chat request may start. Returns the seconds waited."""
+    global _next_chat_at
+    wait = _next_chat_at - time.perf_counter()
+    waited = _sleep(wait) if wait > 0 else 0.0
+    _next_chat_at = time.perf_counter() + MIN_GAP_S
+    return waited
+
+
+def _retry_after(value: str | None) -> float | None:
+    """Seconds to wait from a Retry-After header (seconds or an HTTP date), or None if missing or unusable."""
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        try:
+            seconds = (parsedate_to_datetime(value) - datetime.now(UTC)).total_seconds()
+        except (TypeError, ValueError):
+            return None
+    return seconds if seconds > 0 else None  # nan is not > 0 either
+
+
+def _asked_wait(e: Exception) -> float | None:
+    """Seconds the provider asked us to wait, if it said."""
+    if isinstance(e, errors.APIError):  # Google puts it in the body, as "54904s"
+        found = re.search(r"'retryDelay': '([\d.]+)s'", str(e.details))
+        return _retry_after(found[1]) if found else None
+    return getattr(e, "retry_after", None)
+
+
 def _retryable(e: Exception) -> bool:
+    if (_asked_wait(e) or 0) > MAX_RETRY_AFTER_S:
+        return False
     if isinstance(e, (ChatError, errors.APIError)):
         return e.code == 429 or e.code >= 500
     return isinstance(e, httpx2.TransportError)  # timeouts and dropped connections
@@ -174,7 +229,8 @@ def _api_key(name: str) -> str:
 def _post(payload: dict[str, Any]) -> dict[str, Any]:
     response = _nvidia().post("chat/completions", json=payload)
     if response.status_code != 200:
-        raise ChatError(response.status_code, response.text[:1000])
+        retry_after = _retry_after(response.headers.get("retry-after"))
+        raise ChatError(response.status_code, response.text[:1000], retry_after)
     return response.json()
 
 

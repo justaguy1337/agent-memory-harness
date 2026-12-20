@@ -15,6 +15,7 @@ def ingest(turns: list[dict[str, Any]], now: datetime, *, session_id: str = "def
     start = time.perf_counter()
     stored = edges = 0
     dropped: list[str] = []
+    saved: list[dict[str, Any]] = []
     error = None
     try:
         memories, dropped = extract(turns, now, session_id=session_id, step=step)
@@ -29,10 +30,11 @@ def ingest(turns: list[dict[str, Any]], now: datetime, *, session_id: str = "def
                         session_id=session_id,
                         recorded_at=recorded_at,
                         embedding=vector,
-                        **memory.model_dump(exclude={"triples"}),
+                        **memory.model_dump(exclude={"triples", "quote"}),
                     )
+                    triples = []
                     for triple in memory.triples:
-                        store.add_edge(
+                        edge_id = store.add_edge(
                             conn,
                             src_entity=resolve(conn, triple.src),
                             relation=triple.relation,
@@ -43,6 +45,10 @@ def ingest(turns: list[dict[str, Any]], now: datetime, *, session_id: str = "def
                             confidence=memory.confidence,
                             current=triple.current,
                         )
+                        triples.append(triple.model_dump() | {"replaced": store.replaced_by(conn, edge_id)})
+                    saved.append(
+                        {"memory_id": memory_id, "content": memory.content, "type": memory.type, "triples": triples}
+                    )
             stored, edges = len(memories), sum(len(m.triples) for m in memories)
     except Exception as e:
         error = f"{type(e).__name__}: {e}"
@@ -54,5 +60,5 @@ def ingest(turns: list[dict[str, Any]], now: datetime, *, session_id: str = "def
             step,
             latency_ms=round((time.perf_counter() - start) * 1000),
             error=error,
-            data={"memories": stored, "edges": edges, "dropped": dropped},
+            data={"memories": stored, "edges": edges, "dropped": dropped, "saved": [] if error else saved},
         )

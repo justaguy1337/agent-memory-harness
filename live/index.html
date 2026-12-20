@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agent memory, live</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+</head>
+<body>
+<section class="chat" aria-label="Chat">
+  <header>
+    <h1>Agent memory, live</h1>
+    <button type="button" id="new">New conversation</button>
+  </header>
+  <div id="log" role="log" tabindex="0" aria-label="Messages"></div>
+  <form id="form">
+    <label for="text">Message</label>
+    <div class="composer">
+      <textarea id="text" rows="2" maxlength="4000" placeholder="Tell it something about you, or ask" required></textarea>
+      <button type="submit" id="send">Send</button>
+    </div>
+    <p id="problem" role="alert"></p>
+  </form>
+</section>
+
+<main class="canvas">
+  <div class="steps" id="steps" hidden>
+    <button type="button" id="previous" aria-label="Previous message" title="Previous message"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M10 3 5 8l5 5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <input type="range" id="slider" min="1" aria-label="Message to show">
+    <button type="button" id="next" aria-label="Next message" title="Next message"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="m6 3 5 5-5 5" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  </div>
+  <div id="pages"></div>
+  <div class="stage" id="stage">
+    <svg id="links" aria-hidden="true"></svg>
+    <section class="found" aria-labelledby="h-recall">
+      <div class="head"><h2 id="h-recall">Found in memory</h2><span class="tag" id="tag-recall"></span></div>
+      <div id="recall"></div>
+    </section>
+    <section class="read" aria-labelledby="h-context">
+      <div class="head"><h2 id="h-context">What the model read</h2><span class="tag" id="tag-context"></span></div>
+      <div id="context"></div>
+    </section>
+  </div>
+  <section aria-labelledby="h-saved">
+    <div class="head"><h2 id="h-saved">Saved from this message</h2><span class="tag" id="tag-saved"></span></div>
+    <div id="saved"></div>
+  </section>
+  <section aria-labelledby="h-all">
+    <div class="head"><h2 id="h-all">What it knows now</h2></div>
+    <div id="all"></div>
+  </section>
+</main>
+</body>
+</html>
