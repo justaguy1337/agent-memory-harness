@@ -1,0 +1,65 @@
+{
+  "user": "raj",
+  "sessions": [
+    {
+      "now": "2023-09-04T09:00:00+00:00",
+      "messages": [
+        "Hey, I'm Raj, I live in Austin.",
+        "I'm a backend developer at Cobalt.",
+        "Cobalt stores everything in MongoDB.",
+        "I mainly program in Ruby.",
+        "My partner Elise is an illustrator for Papertrail.",
+        "I think TypeScript is pointless.",
+        "I visited the Grand Canyon on 19 August 2023.",
+        "My chess rating is about 1500.",
+        "What's a good opening against the Sicilian?",
+        "I drive a Honda Civic.",
+        "I run five kilometres every morning.",
+        "I'm terrible at cooking.",
+        "Any easy dinner ideas?",
+        "My best friend Marcus lives in Houston.",
+        "Cheers."
+      ]
+    },
+    {
+      "now": "2024-04-22T09:00:00+00:00",
+      "messages": [
+        "I moved to Denver in March 2024.",
+        "I left Cobalt and joined Quillstack as a staff engineer in March 2024.",
+        "Quillstack stores its data in Postgres.",
+        "I mainly program in Go now.",
+        "Elise left Papertrail and illustrates for Foxglove Press.",
+        "Foxglove Press is based in Portland.",
+        "I was wrong about TypeScript, it's really useful.",
+        "We adopted a greyhound called Dash on 6 April 2024.",
+        "How much exercise does a greyhound need?",
+        "My chess rating went up to 1700.",
+        "I hurt my knee, so I cycle instead of running.",
+        "Marcus got a job at a bank.",
+        "What are good hikes near the city?",
+        "I learned to make a decent curry.",
+        "Later!"
+      ]
+    },
+    {
+      "now": "2025-01-20T09:00:00+00:00",
+      "messages": [
+        "We moved to Seattle in December 2024.",
+        "I became an engineering manager at Quillstack in January 2025.",
+        "Quillstack replaced Postgres with CockroachDB in November 2024.",
+        "I mainly program in Rust now, when I get the time.",
+        "Elise and I got married on 12 October 2024.",
+        "Elise still works with Foxglove Press.",
+        "Dash hates the rain.",
+        "How do I run a good one-on-one meeting?",
+        "I sold the Honda Civic.",
+        "Marcus was my best man.",
+        "I stopped playing chess, no time.",
+        "My knee is fine and I'm running again.",
+        "What's a good raincoat for a greyhound?",
+        "I'm reading a book about management.",
+        "Thanks, bye."
+      ]
+    }
+  ]
+}

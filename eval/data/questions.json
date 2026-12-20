@@ -1,0 +1,228 @@
+[
+  {
+    "id": "current_state-1",
+    "category": "current_state",
+    "user": "maya",
+    "question": "Which city do I live in now?",
+    "gold_keywords": [
+      "Copenhagen"
+    ],
+    "gold_answer": "Copenhagen",
+    "ask_at": "2025-04-20T09:00:00+00:00"
+  },
+  {
+    "id": "current_state-2",
+    "category": "current_state",
+    "user": "omar",
+    "question": "Where do I work now?",
+    "gold_keywords": [
+      "Safran"
+    ],
+    "gold_answer": "At Safran, their own restaurant",
+    "ask_at": "2025-03-05T09:00:00+00:00"
+  },
+  {
+    "id": "current_state-3",
+    "category": "current_state",
+    "user": "lena",
+    "question": "What do I mainly use for statistics now?",
+    "gold_keywords": [
+      "Python"
+    ],
+    "gold_answer": "Python",
+    "ask_at": "2025-03-15T09:00:00+00:00"
+  },
+  {
+    "id": "current_state-4",
+    "category": "current_state",
+    "user": "raj",
+    "question": "What is my job title these days?",
+    "gold_keywords": [
+      "engineering manager"
+    ],
+    "gold_answer": "Engineering manager",
+    "ask_at": "2025-02-01T09:00:00+00:00"
+  },
+  {
+    "id": "current_state-5",
+    "category": "current_state",
+    "user": "raj",
+    "question": "Which programming language do I mainly use now?",
+    "gold_keywords": [
+      "Rust"
+    ],
+    "gold_answer": "Rust",
+    "ask_at": "2025-02-01T09:00:00+00:00"
+  },
+  {
+    "id": "historical-1",
+    "category": "historical",
+    "user": "maya",
+    "question": "Where did I live before Berlin?",
+    "gold_keywords": [
+      "Lisbon"
+    ],
+    "gold_answer": "Lisbon",
+    "ask_at": "2025-04-20T09:00:00+00:00"
+  },
+  {
+    "id": "historical-2",
+    "category": "historical",
+    "user": "omar",
+    "question": "What was my main knife before the Misono?",
+    "gold_keywords": [
+      "Wusthof",
+      "Wüsthof"
+    ],
+    "gold_answer": "A Wusthof",
+    "ask_at": "2025-03-05T09:00:00+00:00"
+  },
+  {
+    "id": "historical-3",
+    "category": "historical",
+    "user": "lena",
+    "question": "Where did I work before the Polar Institute?",
+    "gold_keywords": [
+      "Fjordlab"
+    ],
+    "gold_answer": "Fjordlab",
+    "ask_at": "2025-03-15T09:00:00+00:00"
+  },
+  {
+    "id": "historical-4",
+    "category": "historical",
+    "user": "lena",
+    "question": "What did I used to think about winter swimming?",
+    "gold_keywords": [
+      "madness",
+      "mad ",
+      "crazy"
+    ],
+    "gold_answer": "That it was madness",
+    "ask_at": "2025-03-15T09:00:00+00:00"
+  },
+  {
+    "id": "historical-5",
+    "category": "historical",
+    "user": "raj",
+    "question": "Which city did I live in before Seattle?",
+    "gold_keywords": [
+      "Denver"
+    ],
+    "gold_answer": "Denver",
+    "ask_at": "2025-02-01T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop-1",
+    "category": "multi_hop",
+    "user": "maya",
+    "question": "What do the pipelines at the company I work for run on these days?",
+    "gold_keywords": [
+      "Prefect"
+    ],
+    "gold_answer": "Prefect (Helios migrated from Dagster)",
+    "ask_at": "2025-04-20T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop-2",
+    "category": "multi_hop",
+    "user": "omar",
+    "question": "Who supplies vegetables to the restaurant I worked at before opening my own?",
+    "gold_keywords": [
+      "Colline"
+    ],
+    "gold_answer": "Ferme Colline (supplier of Table Nord)",
+    "ask_at": "2025-03-05T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop-3",
+    "category": "multi_hop",
+    "user": "lena",
+    "question": "What is my current employer's research ship called?",
+    "gold_keywords": [
+      "Kronprins"
+    ],
+    "gold_answer": "Kronprins (Polar Institute)",
+    "ask_at": "2025-03-15T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop-4",
+    "category": "multi_hop",
+    "user": "raj",
+    "question": "Which city is the publisher my wife works with based in?",
+    "gold_keywords": [
+      "Portland"
+    ],
+    "gold_answer": "Portland (Foxglove Press)",
+    "ask_at": "2025-02-01T09:00:00+00:00"
+  },
+  {
+    "id": "multi_hop-5",
+    "category": "multi_hop",
+    "user": "raj",
+    "question": "What database does the company I worked at in Austin use?",
+    "gold_keywords": [
+      "Mongo"
+    ],
+    "gold_answer": "MongoDB (Cobalt)",
+    "ask_at": "2025-02-01T09:00:00+00:00"
+  },
+  {
+    "id": "temporal_window-1",
+    "category": "temporal_window",
+    "user": "maya",
+    "question": "What did I do in February 2024?",
+    "gold_keywords": [
+      "marathon"
+    ],
+    "gold_answer": "Ran a first half marathon on 3 February 2024",
+    "ask_at": "2025-04-20T09:00:00+00:00"
+  },
+  {
+    "id": "temporal_window-2",
+    "category": "temporal_window",
+    "user": "omar",
+    "question": "What happened to me in June 2024?",
+    "gold_keywords": [
+      "wrist"
+    ],
+    "gold_answer": "Broke their wrist on 2 June 2024",
+    "ask_at": "2025-03-05T09:00:00+00:00"
+  },
+  {
+    "id": "temporal_window-3",
+    "category": "temporal_window",
+    "user": "omar",
+    "question": "What happened in my family in December 2024?",
+    "gold_keywords": [
+      "Sami",
+      "born",
+      "birth"
+    ],
+    "gold_answer": "Their son Sami was born on 8 December 2024",
+    "ask_at": "2025-03-05T09:00:00+00:00"
+  },
+  {
+    "id": "temporal_window-4",
+    "category": "temporal_window",
+    "user": "lena",
+    "question": "What did I do in July 2024?",
+    "gold_keywords": [
+      "Svalbard"
+    ],
+    "gold_answer": "Went on an expedition to Svalbard on 12 July 2024",
+    "ask_at": "2025-03-15T09:00:00+00:00"
+  },
+  {
+    "id": "temporal_window-5",
+    "category": "temporal_window",
+    "user": "raj",
+    "question": "What did I do in October 2024?",
+    "gold_keywords": [
+      "married",
+      "wedding"
+    ],
+    "gold_answer": "Married Elise on 12 October 2024",
+    "ask_at": "2025-02-01T09:00:00+00:00"
+  }
+]

@@ -1,0 +1,156 @@
+# ARCHITECTURE
+
+## Flow
+```mermaid
+flowchart LR
+  U[User turn] --> H[Harness loop]
+  H --> CA[Context assembler<br/>tiered token budget]
+  CA -->|query| R[Recall<br/>semantic + keyword + graph + temporal<br/>RRF -> recency -> persistence]
+  R --> S[(SQLite<br/>memories / entities / edges<br/>FTS5 + embeddings)]
+  CA --> LLM[LLM call]
+  LLM -->|tool_call| T[Tool registry<br/>pydantic validation, repair, timeouts]
+  T --> H
+  LLM -->|final answer| H
+  H -->|after turn, fail-open| X[Extract -> resolve -> store]
+  X --> S
+  H & R & T & LLM & CA --> O[Tracer JSONL]
+```
+
+Per turn: recall(user turn) → assemble context within budget → loop LLM/tools until final
+answer or step cap → trace → extract memories from the turn (fail-open).
+
+## Providers
+| Job | Provider and model | How | Key |
+|---|---|---|---|
+| Chat, tools, compaction, extraction | NVIDIA `nvidia/nemotron-3.5-super-vl-120b-a12b` | `httpx2` to `https://integrate.api.nvidia.com/v1/chat/completions` (OpenAI format) | `NVIDIA_API_KEY` |
+| Embeddings | Gemini `gemini-embedding-001`, 3072 dimensions | google-genai SDK | `GEMINI_API_KEY` |
+
+- Both live in `harness/llm.py`; nothing else knows about a provider. Session state uses our own message format.
+- Thinking is off (`THINKING = False`, sent as `chat_template_kwargs.enable_thinking`); Nemotron reasons by default.
+- System tiers are sent as one system message.
+- Structured output uses a forced tool call (`tool_choice`), validated with pydantic.
+- Malformed tool-argument JSON is an invalid call: it goes back to the model for repair like any other.
+- The model's context limit is 1,000,000 tokens, far above our own budget.
+
+## Module map
+| Module | Responsibility |
+|---|---|
+| `harness/llm.py` | `chat()` on Nemotron + `embed()` on Gemini; retries 429/5xx/timeout, exp backoff + jitter, max 4; 429 waits add up to 60 s, the rest to 15 s |
+| `harness/tools.py` | Registry: name, description, pydantic args, fn, timeout_s. Errors returned as tool results; max 2 repairs per call |
+| `harness/loop.py` | `run(task, session_id, max_steps=10, now=None)`; recalls once per task, ingests at the end; states thinking → tool → observe → done/failed; state persisted to `state/<session_id>.json` |
+| `context/assembler.py` | Builds messages from tiers within budget; emits `context` span with per-tier tokens |
+| `context/compactor.py` | Summarizes dropped turns into rolling summary; handles provider context-length error (compact + retry once) |
+| `memory/store.py` | SQLite schema below; append-only; supersession |
+| `memory/extract.py` | Forced `save_memories` tool call → typed memories + ERE triples |
+| `memory/resolve.py` | Entity normalization + alias table |
+| `memory/ingest.py` | `ingest(turns, now)`: extract → embed → resolve → store, in one transaction; emits the `extract` span |
+| `memory/recall.py` | 4 signals, RRF, adjustments, `use=` flags for ablation |
+| `obs/trace.py`, `obs/view.py` | JSONL spans; CLI viewer (steps, context breakdown, recall attribution) |
+| `eval/` | Scripted users, questions, `run.py`, `results.md` |
+
+## Context tiers (priority order; lowest trimmed first)
+| # | Tier | Default budget (tokens) | Trim rule |
+|---|---|---|---|
+| 1 | system | 500 | never trimmed |
+| 2 | pinned task state | 300 | truncate text |
+| 3 | recalled memories | 800 | drop lowest-score memories |
+| 4 | rolling summary | 400 | truncate text |
+| 5 | recent turns | remainder of total (default total 4000) | drop oldest; dropped turns go to compactor |
+
+- Tiers claim space in priority order, but a quarter of the total is always kept for recent turns.
+- When recent turns overflow, they are cut to half the free space, so compaction runs every several turns.
+- The current user message and the newest tool step are never dropped; if too long, they are truncated.
+- If compaction fails, the session keeps its history, sends a trimmed context, and tries again next step.
+- Token counts are tiktoken estimates and leave out tool schemas.
+
+## SQLite schema
+```sql
+memories(id TEXT PK, session_id, content, type CHECK(type IN ('episode','semantic','viewpoint')),
+         importance REAL CHECK(importance IN (0.3,0.6,0.9)), confidence REAL,
+         event_time TEXT, recorded_at TEXT, forgotten_at TEXT NULL,
+         hits INT DEFAULT 0, last_hit_at TEXT NULL, embedding BLOB)
+entities(id TEXT PK, name, norm_name UNIQUE, embedding BLOB)
+aliases(alias TEXT PK, entity_id)
+edges(id TEXT PK, src_entity, relation, dst_entity, memory_id,
+      valid_from TEXT, recorded_at TEXT, superseded_by TEXT NULL,
+      forgotten_at TEXT NULL, confidence REAL)
+memories_fts  -- FTS5 over memories.content
+entities_fts  -- FTS5 over entities.name
+```
+- Times are ISO-8601 UTC strings.
+- `embedding`: float32 numpy bytes, 3072 dimensions, all from `gemini-embedding-001`.
+- `valid_from` / `event_time`: when it became true (used for temporal queries).
+- `recorded_at`: when we learned it (used for recency).
+- Triggers reject changing `memories.content` and deleting memories or edges.
+- `entities.embedding` stays NULL: no recall signal reads it.
+
+## Extraction rules (prompt for memory/extract.py)
+- Each memory is self-contained (answers a question on its own).
+- Don't over-split related facts; don't merge distinct topics.
+- Keep names of people, brands, places verbatim.
+- A state change → one `episode` (the transition) + one `semantic`/`viewpoint` (the new state).
+- Importance: 0.3 minor, 0.6 moderate, 0.9 identity-defining.
+- `event_time` resolved relative to `now`; default `now`. The model may return a bare date; store it as ISO-8601 UTC.
+- Triples: (entity, UPPER_SNAKE_RELATION, entity), e.g. (User, LIVES_IN, Bangalore). The user is always `User`.
+- Only the user's message is extracted. The agent's answers repeat recalled memories, so saving them would
+  duplicate facts and could turn a wrong answer into one.
+- Only facts the user stated; never passwords or keys. A keyword check in code
+  drops memories that mention credentials, because an append-only store can't remove them.
+- The list may arrive as a JSON string and is read anyway; any other unusable reply is retried twice.
+- Each memory is validated on its own; an invalid one is dropped and its reason traced. An invalid
+  triple is dropped alone and its memory kept, unless the triple names a credential.
+
+## Supersession
+`SINGLE_VALUED = {LIVES_IN, WORKS_FOR, ROLE, USES_PRIMARY}`. A new edge is compared with the active edges
+(not superseded, not forgotten) that share its `(src_entity, relation)`:
+
+| New edge | Result |
+|---|---|
+| Same destination | Both stay active: repeating a fact does not outdate it |
+| Different destination, still true | Old edges get `superseded_by` = the new edge id |
+| Different destination, already ended | The new edge is stored with `superseded_by` = the active edge id |
+
+Extraction decides "still true" (`Triple.current`). Dates can't: a fact told without a date gets
+`valid_from = now`, so a dated change told later would look older. Superseded edges stay queryable.
+If an ended fact is the first one known, it counts as active until a current one arrives.
+
+## Recall (memory/recall.py)
+`recall(query, now, k=8, use={"semantic","keyword","graph","temporal","decay","supersession"})`
+
+Signals (each returns top 30 memory ids, ranked; forgotten rows excluded):
+1. **semantic**: cosine(query_emb, memory.embedding), numpy.
+2. **keyword**: FTS5 `bm25` over memories_fts.
+3. **graph**: seeds = entities of top-5 semantic memories ∪ FTS matches on entity names;
+   entities found by both rank first, then those with the fewest edges (`User` touches nearly everything).
+   Candidates = memories attached to 1-hop edges of seeds, newest first within a seed.
+4. **temporal**: active only if `dateparser` finds a time reference → window [start, end];
+   memories inside the window, ranked by |event_time − window_center|. Otherwise inactive.
+   A match needs a cue (a year, "last", "ago", "in" + month, ...), since dateparser also reads "may" or "now" as dates.
+
+Fusion and adjustments:
+```
+rrf(m)       = Σ_active_signals 1 / (60 + rank_s(m))        # rank starts at 1
+recency(m)   = exp(-age_days(recorded_at) / 180)
+persist(m)   = importance * exp(-λ[type] * age_days(event_time)) + 0.1 * ln(1 + hits)
+               λ = {episode: 0.05, viewpoint: 0.02, semantic: 0.005}
+final(m)     = rrf * (1 + 0.1 * recency) * (0.5 + persist)            # persist only if "decay" in use
+if "supersession" in use and all edges of m are superseded
+   and temporal inactive and query has no past cue ("before","used to","previously","earlier","last time"):
+   final *= 0.3
+```
+Ages are never below 0.
+
+Context line: `- [<type>, <event_time date>] <content>`, or `[<type>, <date>, outdated]` when "supersession"
+is in use and all of the memory's edges are superseded. Without the label the model can't tell old from current.
+
+Returned memories: `hits += 1`, `last_hit_at = now`. Each result carries `{signal: rank}` for tracing.
+
+## Trace span schema (JSONL, one per line)
+```json
+{"ts": "...", "session_id": "...", "span": "llm_call|tool_call|context|recall|extract|compact",
+ "step": 3, "tokens_in": 0, "tokens_out": 0, "tokens_thinking": 0,
+ "latency_ms": 0, "status": "ok|error",
+ "error": null, "data": {}}
+```
+`tokens_out` includes `tokens_thinking` (0 if the model reports none).
+`context.data` = `{tier: tokens}`; `extract.data` = `{memories, edges, dropped: [reason]}`; `recall.data` = `[{memory_id, score, signals, content}]`.

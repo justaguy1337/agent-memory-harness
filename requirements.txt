@@ -1,0 +1,7 @@
+google-genai>=3.12
+httpx2
+pydantic
+tiktoken
+numpy
+dateparser
+pytest

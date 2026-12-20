@@ -1,0 +1,65 @@
+{
+  "user": "maya",
+  "sessions": [
+    {
+      "now": "2024-02-12T09:00:00+00:00",
+      "messages": [
+        "Hi, I'm Maya. I live in Lisbon.",
+        "I work at Northwind as a data engineer.",
+        "Northwind runs all its pipelines on Airflow.",
+        "My main editor is Vim.",
+        "I have a beagle called Biscuit.",
+        "I think remote work is overrated, I like being in the office.",
+        "My sister Clara lives in Toronto and works at Shopwell.",
+        "Can you suggest a good name for a data pipeline?",
+        "I'm allergic to shellfish.",
+        "On 3 February 2024 I ran my first half marathon.",
+        "I'm learning Portuguese on weekday evenings.",
+        "What's a good way to remember vocabulary?",
+        "I drive an old Fiat Panda.",
+        "My favourite food is mushroom risotto.",
+        "Thanks, that's all for today."
+      ]
+    },
+    {
+      "now": "2024-09-20T09:00:00+00:00",
+      "messages": [
+        "I moved to Berlin in August 2024.",
+        "I also left Northwind and joined Helios in August 2024.",
+        "Helios runs its pipelines on Dagster.",
+        "I'm a senior data engineer now.",
+        "I've switched from Vim to Zed as my main editor.",
+        "Biscuit had surgery on 5 September 2024 and is recovering well.",
+        "I've changed my mind about remote work: it's great, I get so much more done.",
+        "Clara left Shopwell and now works at Maple Health.",
+        "Any tips for finding a flat?",
+        "I joined a climbing gym called Boulderhaus.",
+        "I sold the Fiat Panda in July 2024.",
+        "How do I register my address here?",
+        "I went to a jazz concert on 14 September 2024.",
+        "My manager at Helios is Tomas.",
+        "I've started learning German."
+      ]
+    },
+    {
+      "now": "2025-04-10T09:00:00+00:00",
+      "messages": [
+        "I moved again, to Copenhagen, in March 2025.",
+        "I still work at Helios, fully remote now.",
+        "Tomas left, so my manager is Ingrid these days.",
+        "Helios migrated its pipelines from Dagster to Prefect in January 2025.",
+        "I bought a cargo bike in March 2025.",
+        "Biscuit loves riding in it.",
+        "What's a nice weekend trip from here?",
+        "I finished a full marathon on 2 February 2025.",
+        "Clara had a baby girl called June in December 2024.",
+        "I gave up on learning German.",
+        "My favourite food is now smorrebrod.",
+        "I'm thinking about writing a book on data quality.",
+        "How long is a typical technical book?",
+        "I found a new climbing gym called Blocs.",
+        "Talk to you soon."
+      ]
+    }
+  ]
+}

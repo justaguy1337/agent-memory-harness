@@ -1,0 +1,65 @@
+{
+  "user": "lena",
+  "sessions": [
+    {
+      "now": "2024-01-15T09:00:00+00:00",
+      "messages": [
+        "I'm Lena, I live in Oslo.",
+        "I'm a marine biologist at Fjordlab.",
+        "Fjordlab's research boat is called Sula.",
+        "For statistics I mainly use SPSS.",
+        "My brother Jonas studies engineering in Bergen.",
+        "I'm vegetarian.",
+        "I have two cats, Miso and Nori.",
+        "I think winter swimming is madness.",
+        "I gave a talk in Tromso on 9 January 2024.",
+        "How do I get over stage fright?",
+        "My flatmate is called Ida.",
+        "I play the violin.",
+        "I drink far too much black coffee.",
+        "What's a good book about octopuses?",
+        "Bye for now."
+      ]
+    },
+    {
+      "now": "2024-08-05T09:00:00+00:00",
+      "messages": [
+        "I moved to Tromso in June 2024.",
+        "I was promoted to project lead at Fjordlab in June 2024.",
+        "I've switched from SPSS to R for my statistics.",
+        "Jonas graduated and works at Nordwind Energy now.",
+        "Nordwind Energy builds its turbines in Stavanger.",
+        "I went on an expedition to Svalbard on 12 July 2024.",
+        "I've changed my mind, I love winter swimming.",
+        "I'm not vegetarian any more, I eat fish now.",
+        "I quit coffee and drink green tea.",
+        "How do I keep cats busy during the polar night?",
+        "I live alone now, Ida stayed in Oslo.",
+        "I joined a local orchestra with my violin.",
+        "What's the best camera for northern lights?",
+        "I bought a pair of skis.",
+        "Thanks!"
+      ]
+    },
+    {
+      "now": "2025-03-03T09:00:00+00:00",
+      "messages": [
+        "I left Fjordlab and joined the Polar Institute in February 2025.",
+        "The Polar Institute's research ship is called Kronprins.",
+        "I mainly use Python for statistics now.",
+        "Jonas moved to Stavanger for his job.",
+        "My paper on cold-water corals was published on 20 January 2025.",
+        "Sadly Nori died in November 2024.",
+        "Miso seems lonely, should I get another cat?",
+        "I'm still in Tromso and I love it.",
+        "I played a solo with the orchestra on 14 December 2024.",
+        "My new boss is called Sigrid.",
+        "I crashed on my skis but I'm fine.",
+        "What's a good way to learn pandas?",
+        "I started drinking coffee again, only in the morning.",
+        "Ida is visiting me in April.",
+        "That's it for now."
+      ]
+    }
+  ]
+}

@@ -1,0 +1,65 @@
+{
+  "user": "omar",
+  "sessions": [
+    {
+      "now": "2023-11-06T09:00:00+00:00",
+      "messages": [
+        "Hello, I'm Omar and I live in Marseille.",
+        "I'm a sous-chef at a restaurant called Le Phare.",
+        "Le Phare gets its fish from a supplier called Petit Quai.",
+        "My main knife is a Wusthof.",
+        "My wife Nadia is a nurse at Saint-Luc hospital.",
+        "Our daughter Yara is four.",
+        "I can't stand coriander.",
+        "How do I keep risotto warm during service?",
+        "I play the oud in a small band.",
+        "I ride a Vespa to work.",
+        "I cooked for the mayor on 21 October 2023.",
+        "I think tasting menus are pretentious.",
+        "What's a good wine with grilled sardines?",
+        "I'm trying to improve my English.",
+        "Good night."
+      ]
+    },
+    {
+      "now": "2024-06-18T09:00:00+00:00",
+      "messages": [
+        "We moved to Lyon in May 2024.",
+        "I left Le Phare and joined Table Nord as head chef in May 2024.",
+        "Table Nord gets its vegetables from a farm called Ferme Colline.",
+        "Nadia works at Croix-Rousse hospital now.",
+        "I replaced the Wusthof, my main knife is a Misono now.",
+        "I broke my wrist on 2 June 2024, so I'm mostly supervising.",
+        "I've come round on tasting menus, they tell a story.",
+        "Yara started school and loves it.",
+        "Can you suggest a starter with peas?",
+        "I sold the Vespa before we moved.",
+        "My band in Marseille found another oud player.",
+        "I hired a pastry chef called Bastien.",
+        "What's the best way to rest a sprained or broken wrist?",
+        "I take the metro to work.",
+        "Thanks for the help."
+      ]
+    },
+    {
+      "now": "2025-02-25T09:00:00+00:00",
+      "messages": [
+        "I left Table Nord and opened my own restaurant, Safran, in January 2025.",
+        "Safran takes its bookings through a system called Tabla.",
+        "Our son Sami was born on 8 December 2024.",
+        "Nadia is on parental leave until summer.",
+        "Bastien came with me to Safran.",
+        "I actually like coriander now, it grew on me.",
+        "How do I price a lunch menu?",
+        "The local newspaper reviewed Safran on 10 February 2025 and loved it.",
+        "Safran gets its spices from a shop called Maison Cannelle.",
+        "I started playing the oud again at home.",
+        "Yara wants to be a chef too.",
+        "What should I ask when hiring a waiter?",
+        "My wrist has healed completely.",
+        "We close on Mondays.",
+        "See you."
+      ]
+    }
+  ]
+}
