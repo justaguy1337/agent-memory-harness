@@ -7,9 +7,10 @@ from context import assembler, compactor
 from harness import llm
 from harness.llm import ChatError, LLMResponse
 from harness.loop import State, run
+from memory import recall
 from tests.fakes import FakeLLM, call, say
 
-TIERS = ["system", "pinned", "memories", "summary", "recent"]
+TIERS = ["system", "memories", "summary", "earlier", "recent"]
 
 
 class SummarizingLLM(FakeLLM):
@@ -77,13 +78,14 @@ def test_150_turns_never_exceed_budget_and_keep_system(fake):
 
 
 def test_tiers_are_in_priority_order(fake):
-    state = session(user("hello"), task="my task")
+    state = session(user("hello"), task="which harbour town")
     state.memories = [(1.0, "a memory")]
     state.summary = "earlier events"
+    state.archive = [user("the harbour town is Whitby")]
     messages, breakdown = assembler.build(state)
     assert list(breakdown) == TIERS
     assert all(breakdown.values())
-    for message, text in zip(messages, ["careful", "my task", "a memory", "earlier events", "hello"], strict=True):
+    for message, text in zip(messages, ["careful", "a memory", "earlier events", "Whitby", "hello"], strict=True):
         assert text in message["content"]
 
 
@@ -91,23 +93,72 @@ def test_lowest_scored_memories_are_dropped_first(fake):
     state = session(user("hi"))
     state.memories = [(0.1, "low " * 300), (0.9, "high " * 300), (0.5, "mid " * 300)]
     messages, breakdown = assembler.build(state)
-    assert "high" in messages[2]["content"] and "mid" in messages[2]["content"]
-    assert "low" not in messages[2]["content"]
+    assert "high" in messages[1]["content"] and "mid" in messages[1]["content"]
+    assert "low" not in messages[1]["content"]
     assert breakdown["memories"] <= 800
 
 
 def test_upper_tiers_leave_room_for_recent_turns(fake, monkeypatch):
     monkeypatch.setitem(assembler.BUDGETS, "total", 1000)
-    state = session(user("word " * 200), task="task " * 900)
+    state = session(user("word " * 200))
     state.memories = [(1.0, "memory " * 700)]
     state.summary = "old " * 900
     messages, breakdown = assembler.build(state)
     assert assembler.count(messages) <= 1000
     assert messages[-1] == user("word " * 200)
-    assert breakdown["pinned"] <= 300
 
 
-def test_oversized_tool_result_is_truncated_but_kept(fake):
+def test_current_turn_is_sent_whole_above_the_normal_size(fake):
+    steps = [m for i in range(4) for m in tool_step(f"r{i} " + "data " * 5000)]
+    state = session(user("old " * 100), say("sure").as_message(), user("word " * 5000), *steps)
+    messages, _ = assembler.build(state)
+    assert messages[-9:] == [user("word " * 5000), *steps]
+    assert fake.compactions == []  # the little that came before is kept too: folding it would save next to nothing
+
+
+def test_large_turn_is_folded_once_the_next_one_starts(fake):
+    state = session(user("read it"), *tool_step("data " * 5000 + "the code is 7319"), say("done").as_message())
+    state.task = "thanks"
+    state.messages.append(user("thanks"))
+    messages, _ = assembler.build(state)
+    assert assembler.count(messages) <= 2000
+    assert state.messages == [user("thanks")]
+    assert [m["role"] for m in state.archive] == ["user", "assistant", "tool", "assistant"]
+
+
+def test_detail_missing_from_the_summary_is_found_in_the_originals(fake):
+    filler = [m for i in range(30) for m in (user(f"{i} " + "word " * 60), say("fine").as_message())]
+    state = session(user("My locker code is 7319."), say("Noted.").as_message(), *filler)
+    state.messages.append(user("hi"))
+    assembler.build(state)
+    assert "7319" not in state.summary
+    state.task = "which codes did I give for lockers?"  # other word forms
+    state.messages.append(user(state.task))
+    messages, breakdown = assembler.build(state)
+    (earlier,) = [m for m in messages if "7319" in m["content"]]
+    assert earlier["role"] == "system" and "user: My locker code is 7319." in earlier["content"]
+    assert 0 < breakdown["earlier"] <= assembler.BUDGETS["earlier"]
+    assert assembler.count(messages) <= 2000
+
+
+def test_only_the_matching_part_of_a_long_original_is_added(fake):
+    text = "\n".join([*["nothing to see in this line"] * 3000, "The reactor password hint is Bluefin."])
+    state = session(user("x"), task="what was the reactor hint")
+    state.archive = tool_step(text)
+    _, breakdown = assembler.build(state)
+    assert "Bluefin" in assembler.build(state)[0][-2]["content"]
+    assert breakdown["earlier"] <= assembler.BUDGETS["earlier"]
+
+
+@pytest.mark.parametrize("task", ["what did you do?", '"AND OR NEAR(', "zebra"])
+def test_nothing_is_added_without_a_real_match(fake, task):
+    state = session(user(task), task=task)
+    state.archive = [user("what did you do about the and or?"), say("I did it").as_message()]
+    assert assembler.build(state)[1]["earlier"] == 0
+
+
+def test_oversized_tool_result_is_truncated_at_the_maximum(fake, monkeypatch):
+    monkeypatch.setitem(assembler.BUDGETS, "max", 2000)
     state = session(user("read it"), *tool_step("data " * 5000))
     messages, _ = assembler.build(state)
     assert assembler.count(messages) <= 2000
@@ -117,7 +168,8 @@ def test_oversized_tool_result_is_truncated_but_kept(fake):
     assert state.messages[-1]["content"]["result"] == "data " * 5000
 
 
-def test_long_single_turn_drops_old_steps_but_keeps_the_question(fake):
+def test_long_single_turn_drops_old_steps_but_keeps_the_question(fake, monkeypatch):
+    monkeypatch.setitem(assembler.BUDGETS, "max", 2000)
     steps = [m for i in range(10) for m in tool_step(f"r{i} " + "data " * 200)]
     state = session(user("the question"), *steps)
     messages, _ = assembler.build(state)
@@ -136,6 +188,7 @@ def test_failed_compaction_keeps_history_and_stays_in_budget(fake):
     messages, _ = assembler.build(state)
     assert assembler.count(messages) <= 2000
     assert state.messages == history
+    assert state.archive == []
     assert "down" in spans("compact")[0]["error"]
 
 
@@ -174,9 +227,19 @@ def test_other_bad_requests_are_not_retried(fake):
 
 def test_summary_survives_into_the_next_task(fake):
     state = session(user("a"))
-    state.status, state.summary = "done", "they like tea"
+    state.status, state.summary, state.archive = "done", "they like tea", [user("original")]
     Path("state").mkdir()
     Path("state/s.json").write_text(state.model_dump_json())
     fake.queue = [say("ok")]
-    run("next", "s")
+    assert run("next", "s").archive == [user("original")]
     assert any("they like tea" in str(m["content"]) for m in fake.seen[0])
+
+
+def test_recall_searches_both_ends_of_a_very_long_message(fake, monkeypatch):
+    queries = []
+    monkeypatch.setattr(recall, "recall", lambda query, *args, **kwargs: queries.append(query) or [])
+    fake.queue = [say("ok"), say("ok")]
+    run("short question", "a")
+    run("START " + "word " * 20000 + " where do I live?", "b")
+    assert queries[0] == "short question"
+    assert queries[1].startswith("START") and queries[1].endswith("where do I live?") and len(queries[1]) < 5000

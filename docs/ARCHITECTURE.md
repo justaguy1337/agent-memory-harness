@@ -37,8 +37,9 @@ answer or step cap → trace → extract memories from the turn (fail-open).
 |---|---|
 | `harness/llm.py` | `chat()` on Nemotron + `embed()` on Gemini; retries 429/5xx/timeout, exp backoff + jitter, max 4; 429 waits add up to 60 s, the rest to 15 s; a wait the provider asks for (`Retry-After`, or `retryDelay` from Google) replaces the backoff (over 60 s: fail at once); chat requests start at least `MIN_GAP_S` = 2 s apart; span latency leaves out these waits (`data.waited_ms`) |
 | `harness/tools.py` | Registry: name, description, pydantic args, fn, timeout_s. Errors returned as tool results; max 2 repairs per call |
-| `harness/loop.py` | `run(task, session_id, max_steps=10, now=None, use=ALL, remember=True)`, the last two for the evaluation; recalls once per task, ingests at the end; states thinking → tool → observe → done/failed; state persisted to `state/<session_id>.json` |
+| `harness/loop.py` | `run(task, session_id, max_steps=10, now=None, use=ALL, remember=True)`, the last two for the evaluation; recalls once per task, ingests at the end; states thinking → tool → observe → done/failed; state persisted to `state/<session_id>.json`; an unfinished task resumes when the same task is sent again, and any other task is refused |
 | `context/assembler.py` | Builds messages from tiers within budget; emits `context` span with per-tier tokens |
+| `context/archive.py` | Finds passages of folded messages that match the question (in-memory FTS5 with stemming, no embeddings) |
 | `context/compactor.py` | Summarizes dropped turns into rolling summary; handles provider context-length error (compact + retry once) |
 | `memory/store.py` | SQLite schema below; append-only; supersession |
 | `memory/extract.py` | Forced `save_memories` tool call → typed memories + ERE triples |
@@ -46,7 +47,7 @@ answer or step cap → trace → extract memories from the turn (fail-open).
 | `memory/ingest.py` | `ingest(turns, now)`: extract → embed → resolve → store, in one transaction; emits the `extract` span |
 | `memory/recall.py` | 4 signals, RRF, adjustments, `use=` flags for ablation |
 | `obs/trace.py`, `obs/view.py`, `obs/page.py` | JSONL spans; CLI viewer (steps, context breakdown, recall attribution); the same as one HTML file with `--html` |
-| `live/server.py`, `live/index.html`, `live/app.js`, `live/style.css` | Local web page: chat beside what memory does with each message. Polls the trace while `loop.run` works in a thread; one message at a time; database `data/memory.db`. Shows the text in `State.sent`: the messages given to the latest LLM call, saved with the session just before the call |
+| `live/server.py`, `live/index.html`, `live/app.js`, `live/style.css` | Local web page: chat beside what memory does with each message. Polls the trace while `loop.run` works in a thread; one message at a time; database `data/memory.db`. Shows the text in `State.sent`: the messages given to the latest LLM call, saved with the session just before the call. The browser keeps the latest chat in IndexedDB and resumes polling after a refresh. A turn cut off by a server stop is marked failed when the next message arrives, so the chat can go on |
 | `eval/` | Scripted users, questions, `run.py`, `results.md`. Finished work is cached by data, models and code; rate limits pause the run, a daily quota stops it |
 | `main.py` | Command line: one message, always in a new session |
 | `scripts/` | `demo.sh` (runs `scenario_moved.py`, then shows its trace), `long_session.py` (150 turns at a 2000-token budget) |
@@ -55,16 +56,23 @@ answer or step cap → trace → extract memories from the turn (fail-open).
 | # | Tier | Default budget (tokens) | Trim rule |
 |---|---|---|---|
 | 1 | system | 500 | never trimmed |
-| 2 | pinned task state | 300 | truncate text |
-| 3 | recalled memories | 800 | drop lowest-score memories |
-| 4 | rolling summary | 400 | truncate text |
-| 5 | recent turns | remainder of total (default total 4000) | drop oldest; dropped turns go to compactor |
+| 2 | recalled memories | 800 | drop lowest-score memories |
+| 3 | rolling summary | 400 | truncate text |
+| 4 | earlier: matching passages of folded messages | 400 | drop weakest matches |
+| 5 | recent turns | remainder of total (default total 4000) | fold earlier turns; they go to compactor and archive |
+
+Two limits: `total` (4000) is the normal size and `max` (128000) is never exceeded. Only the current turn may pass `total`.
 
 - Tiers claim space in priority order, but a quarter of the total is always kept for recent turns.
-- When recent turns overflow, they are cut to half the free space, so compaction runs every several turns.
-- The current user message and the newest tool step are never dropped; if too long, they are truncated.
+- When recent turns overflow `total`, earlier turns are cut until everything fits half the free space, so compaction runs
+  every several turns. Next to a large current turn, earlier turns may still use a quarter of that space.
+- The current turn is sent whole up to `max`. Beyond it, its oldest tool steps are folded; the user message and the
+  newest step are never dropped, but truncated if they alone are too long.
+- Folded messages move to `State.archive` unchanged. `archive.search` splits them into passages of 500 characters and
+  ranks them by BM25 against the current message, ignoring common words. No shared word, no `earlier` tier.
+- Recall and this search use the first and last 2000 characters of a message longer than 4000.
 - If compaction fails, the session keeps its history, sends a trimmed context, and tries again next step.
-- Token counts are tiktoken estimates and leave out tool schemas.
+- Token counts are tiktoken estimates and leave out tool schemas; measured about 20% low on long, number-heavy text.
 
 ## SQLite schema
 ```sql

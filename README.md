@@ -30,7 +30,7 @@ flowchart LR
 One turn:
 
 1. Recall runs once for the user's message and returns up to 8 memories.
-2. The assembler fits system prompt, task, memories, summary and recent turns into the token budget.
+2. The assembler fits system prompt, memories, summary, matching older messages and recent turns into the token budget.
 3. The loop calls the model, runs the tools it asks for and feeds results or errors back, until it answers.
 4. The user's message is turned into typed memories and entity links, and stored in one transaction. A memory is dropped
    unless it quotes words the user wrote, because the model sometimes invents facts.
@@ -74,10 +74,17 @@ Nothing is deleted: events fade quickly, stable facts slowly, and memories that 
 | Tier | Budget (tokens) | When over budget |
 |---|---|---|
 | system | 500 | never trimmed |
-| pinned task | 300 | truncated |
 | recalled memories | 800 | lowest scores dropped |
 | rolling summary | 400 | truncated |
-| recent turns | the rest of 4000, at least a quarter | oldest dropped and summarised |
+| matching older messages | 400 | weakest matches dropped |
+| recent turns | the rest of 4000, at least a quarter | earlier turns summarised; the current one is kept whole |
+
+There are two limits. 4,000 tokens is the normal size: above it, earlier turns are folded into the summary. 128,000 is the
+maximum, and only the current turn can get there, so a long message or file is read whole instead of being cut. Ordinary
+chats stay small. From the next turn on, a large turn is folded like any other.
+
+Folding loses no text. The original messages stay in the session file, and passages that share words with the question are
+quoted back to the model. This search matches words, not meaning, so a question in quite different words can miss one.
 
 ### Tool repair, retries and fail-open memory
 
@@ -111,15 +118,15 @@ Ignore the latency column: about half the answers include waiting for the provid
 [eval/results.md](eval/results.md). The questions were written before the first run and never changed, but two
 extraction bugs found through that run were fixed before this one (`full` scored 85% before, `vector_only` 80%).
 
-**These scores are from before the latest extraction changes** (quoted words required, temperature 0) and have not been
-measured again since.
+**These scores are from before the latest extraction changes** (quoted words required, temperature 0) and from
+before the two context limits. They have not been measured again since.
 
 ## Sample trace
 
 `python -m obs.view <session_id>` for session 3 of the moved-cities demo, first two of its four questions: "Where do I
 live?" and "Where did I live before?". The second asks about the past, so the penalty is off and Pune moves up.
-The last five columns are tokens per context tier. This trace was recorded when latencies still included
-waits for the provider's rate limit (the 61 s call is one).
+The last five columns are tokens per context tier. The trace is from an earlier version: latencies still included waits for
+the provider's rate limit (the 61 s call is one), and the task had its own tier, `pinned`.
 
 ```
 step  span       status  tokens_in  tokens_out  tokens_thinking  latency_ms  error  system  pinned  memories  summary  recent
@@ -184,10 +191,12 @@ python -m eval.run --judge                    # the ablation; pauses on rate lim
 ```
 
 The live page shows each message as it is handled: which memories were looked up and how each score was reached, what
-was sent to the model, and which facts were saved or replaced. It shares `data/memory.db` with `main.py`.
+was sent to the model, and which facts were saved or replaced. It shares `data/memory.db` with `main.py`. The latest chat
+is kept in the browser, so a refresh does not lose it, even while an answer is loading; "New conversation" clears it.
+If the server stops during an answer, that answer is lost and the page asks you to send the message again.
 
 On Windows, run `demo.sh` from Git Bash. What you tell the agent is stored unencrypted in `data/`, `state/` and
-`traces/`, and is sent to NVIDIA and Google.
+`traces/`, and is sent to NVIDIA and Google. The live page also keeps its latest chat unencrypted in your browser.
 
 ## Limitations and next steps
 
@@ -197,6 +206,10 @@ On Windows, run `demo.sh` from Git Bash. What you tell the agent is stored unenc
 - `USES_PRIMARY` is too broad: a new main vehicle can mark a main instrument as outdated.
 - Secrets are caught by keyword, so one that is never called a password or key can be stored.
 - The evaluation is small. Telling the recall variants apart needs more memories and harder questions.
+- Token counts are estimates. In two tests with long, number-heavy text the model counted about 20% more than we did, so the
+  128,000 maximum can mean over 150,000 real tokens.
+- A long message is sent twice, once to answer it and once to extract memories from it.
+- The live page keeps one chat per browser: with two tabs open, the last one to save wins.
 - Two hosted providers with free-tier limits. Calls wait out a rate limit, so the demo can take a few minutes; if it
   still prints `429`, run it again later. Google's free tier also allowed 1,000 embedding requests a day in December
   2026; once they are used up, the agent answers without memory and saves nothing until the quota resets.

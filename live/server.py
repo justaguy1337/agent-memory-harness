@@ -15,7 +15,7 @@ from harness import loop
 from memory import store
 
 PORT = 8765
-MAX_BODY = 20_000
+MAX_BODY = 700_000  # bytes: the 100,000 characters the page allows, even if each is escaped
 SESSION = re.compile(r"live-[\d-]+")
 FILES = {
     "/": ("index.html", "text/html"),
@@ -51,7 +51,9 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "only this page may send messages"}, 403)
         length = int(self.headers.get("Content-Length") or 0)
         if length > MAX_BODY:
-            self.close_connection = True
+            # read it anyway: closing with unread data resets the connection, and the page never gets this answer
+            while length > 0 and (chunk := self.rfile.read(min(length, 65536))):
+                length -= len(chunk)
             return self._json({"error": "That message is too long. Shorten it and send it again."}, 413)
         try:
             body = json.loads(self.rfile.read(length))
@@ -90,11 +92,25 @@ class Handler(BaseHTTPRequestHandler):
 
 def _work(text: str, session: str, now: datetime) -> None:
     try:
+        _close_interrupted(session)
         loop.run(text, session, now=now)
     except Exception as e:
         _crashed[session] = f"{type(e).__name__}: {e}"
     finally:
         _busy.release()
+
+
+def _close_interrupted(session: str) -> None:
+    """Ends a turn that was cut off when the server stopped; loop.run would resume it and refuse any other message."""
+    if not loop._path(session).exists():
+        return
+    state = loop.State.model_validate_json(loop._path(session).read_text(encoding="utf-8"))
+    if state.status in ("done", "failed"):
+        return
+    if state.status == "tool":
+        state.messages.pop()  # chat APIs reject a tool call without its result
+    state.status, state.error = "failed", "the server was stopped"
+    loop._save(state)
 
 
 def _turn(session: str, first: int) -> dict[str, Any]:
@@ -114,6 +130,7 @@ def _turn(session: str, first: int) -> dict[str, Any]:
         "sent": sent,
         "spans": _spans(session)[first:],
         "budget": assembler.BUDGETS["total"],
+        "max": assembler.BUDGETS["max"],
     }
 
 

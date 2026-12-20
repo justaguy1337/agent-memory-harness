@@ -6,7 +6,7 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-from harness import llm
+from harness import llm, loop, tools
 from live import server
 from memory import ingest, recall
 from tests.conftest import real_ingest, real_recall
@@ -67,9 +67,9 @@ def test_page_follows_a_fact_that_changes(url, monkeypatch):
     assert saved["triples"][0]["replaced"] == ["Pune"]
     # the page splits `sent` by the tiers in the context span: one message per tier, then the recent ones
     tiers = [tier for tier, tokens in second["spans"]["context"]["data"].items() if tokens]
-    assert tiers == ["system", "pinned", "memories", "recent"]
-    assert "User lives in Pune" in second["sent"][2]["content"]
-    assert [m["content"] for m in second["sent"][3:]] == ["I live in Pune", "ok", "I live in Goa"]
+    assert tiers == ["system", "memories", "recent"]
+    assert "User lives in Pune" in second["sent"][1]["content"]
+    assert [m["content"] for m in second["sent"][2:]] == ["I live in Pune", "ok", "I live in Goa"]
     memories = json.loads(request(f"{url}/memories")[1])
     assert [(m["content"], m["outdated"], m["hits"]) for m in memories] == [
         ("User lives in Goa", False, 0),
@@ -82,6 +82,29 @@ def test_failed_answer_reaches_the_page_and_frees_the_server(url, monkeypatch):
     session, turn = send(url, "hi")
     assert (turn["answer"], turn["error"]) == (None, "RuntimeError: model down")
     assert send(url, "hi again", session)[1]["answer"] == "back"
+
+
+@pytest.mark.parametrize("text", ["what is 2*3?", "never mind, hi"])
+def test_chat_goes_on_after_the_server_was_stopped_mid_answer(url, monkeypatch, text):
+    def stopped(*_):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as m:
+        m.setattr(llm, "chat", FakeLLM(call("calculator", expression="2*3")))
+        m.setattr(tools, "execute", stopped)
+        with pytest.raises(KeyboardInterrupt):
+            loop.run("what is 2*3?", "live-1")
+    fake = FakeLLM(say("back"))
+    monkeypatch.setattr(llm, "chat", fake)
+    assert send(url, text, "live-1")[1]["answer"] == "back"
+    # the tool call that never got its result is gone: chat APIs reject one without the other
+    assert [m["content"] for m in fake.seen[0] if m["role"] != "system"] == ["what is 2*3?", text]
+
+
+def test_long_message_is_accepted_and_a_huge_one_refused(url, monkeypatch):
+    monkeypatch.setattr(llm, "chat", FakeLLM(say("read it")))
+    assert send(url, "é" * 100_000)[1]["answer"] == "read it"
+    assert request(f"{url}/message", {"text": "x" * 1_000_000})[0] == 413
 
 
 def test_second_message_waits_for_the_first(url):
