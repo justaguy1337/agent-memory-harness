@@ -1,5 +1,6 @@
 import json
 import re
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from typing import Any, Literal
 
@@ -7,6 +8,7 @@ from pydantic import BaseModel, Field, ValidationError, ValidationInfo, field_va
 
 from harness import llm
 from harness.tools import Tool
+from memory.store import MAIN_TOOL, SINGLE_VALUED
 
 MAX_RETRIES = 2
 
@@ -40,9 +42,14 @@ How to write memories:
 
 How to write triples (src, relation, dst):
 - Entities are short names; the user is always "User". Relations are UPPER_SNAKE_CASE.
-- Use exactly LIVES_IN, WORKS_FOR, ROLE and USES_PRIMARY for home, employer, job title and main tool, also for past
-  ones (never LIVED_IN or WORKED_FOR).
+- Use exactly LIVES_IN, WORKS_FOR and ROLE for home, employer and job title, also for past ones (never LIVED_IN or
+  WORKED_FOR).
 - A person's name is NAME, e.g. (User, NAME, <name>). It is never a ROLE: that is only for a job title.
+- A main tool is USES_PRIMARY_<KIND>, also for a past one. It needs words like "main", "mainly", "mostly" or a switch.
+  Something the user is learning, trying or just uses is only LEARNING, TRIED or USES, never a main tool as well.
+- KIND is one word. With a purpose it is the purpose, whatever the tool is: "mainly use <tool> for invoices" is
+  USES_PRIMARY_INVOICES. Otherwise it is what the tool is: EDITOR, LANGUAGE, BROWSER. If the new tool does the job of a
+  main tool already saved, use that one's KIND, also when another fits better.
 - current: is this still true now? "I live in <city>" is (User, LIVES_IN, <city>, current=true). "In <year> I lived
   in <city>" or "I used to live in <city>" is (User, LIVES_IN, <city>, current=false).
 - For a change, put the new state's triple on the semantic memory, e.g. (User, LIVES_IN, <new city>), and the
@@ -63,6 +70,16 @@ class Triple(BaseModel):
     @classmethod
     def _upper_snake(cls, value: str) -> str:
         return re.sub(r"\W+", "_", value.strip()).upper()
+
+    @model_validator(mode="before")
+    @classmethod
+    def _from_a_bare_list(cls, value: Any) -> Any:
+        # seen live: [src, relation, dst] without `current`. Only replaceable facts need it, so others count as current
+        if isinstance(value, list) and len(value) == 3 and all(isinstance(part, str) for part in value):
+            relation = cls._upper_snake(value[1])
+            if relation not in SINGLE_VALUED and not relation.startswith(MAIN_TOOL):
+                return {"src": value[0], "relation": value[1], "dst": value[2], "current": True}
+        return value
 
 
 class ExtractedMemory(BaseModel):
@@ -122,13 +139,19 @@ def iso_utc(moment: datetime) -> str:
 
 
 def extract(
-    turns: list[dict[str, Any]], now: datetime, *, session_id: str = "default", step: int = 0
+    turns: list[dict[str, Any]],
+    now: datetime,
+    *,
+    main_tools: Sequence[str] = (),
+    session_id: str = "default",
+    step: int = 0,
 ) -> tuple[list[ExtractedMemory], list[str]]:
-    """Returns the valid memories and why others, or their triples, were dropped."""
+    """Returns the valid memories and why others, or their triples, were dropped. `main_tools` are those already saved."""
     transcript = "\n".join(f"{t['role']}: {t['content']}" for t in turns)
+    saved = "Main tools already saved, only to reuse their KIND:\n" + "\n".join(main_tools) + "\n\n" if main_tools else ""
     messages = [
         {"role": "system", "content": PROMPT},
-        {"role": "user", "content": f"Current time: {iso_utc(now)}\n\nConversation:\n{transcript}"},
+        {"role": "user", "content": f"Current time: {iso_utc(now)}\n\n{saved}Conversation:\n{transcript}"},
     ]
     for attempt in range(1 + MAX_RETRIES):
         response = llm.chat(
@@ -166,7 +189,10 @@ def extract(
                 memories.append(ExtractedMemory.model_validate(item, context=context))
             except ValidationError:
                 pass  # the remaining content looks like a credential
-    return memories, dropped
+    # the model sometimes repeats a memory word for word, with worse triples the second time
+    first = {m.content: m for m in reversed(memories)}
+    dropped += ["content: repeats another memory"] * (len(memories) - len(first))
+    return [m for m in memories if first[m.content] is m], dropped
 
 
 def _items(response: llm.LLMResponse) -> list[Any] | None:

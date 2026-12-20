@@ -33,7 +33,8 @@ One turn:
 2. The assembler fits system prompt, memories, summary, matching older messages and recent turns into the token budget.
 3. The loop calls the model, runs the tools it asks for and feeds results or errors back, until it answers.
 4. The user's message is turned into typed memories and entity links, and stored in one transaction. A memory is dropped
-   unless it quotes words the user wrote, because the model sometimes invents facts.
+   unless it quotes words the user wrote, because the model sometimes invents facts. A tool counts as the user's main
+   one only when they say so, and replaces only a main tool of the same kind: a new editor leaves the main language alone.
 5. Every model call, tool call, recall and context build is written to a JSONL trace.
 
 Module map, schema and all rules: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -44,7 +45,7 @@ Module map, schema and all rules: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
 Each fact has the time it became true (`event_time`, `valid_from`) and the time it was learned (`recorded_at`). SQLite
 triggers reject edits to a memory's content and reject deletes. When a new fact contradicts a single-valued relation
-(`LIVES_IN`, `WORKS_FOR`, `ROLE`, `USES_PRIMARY`), the old link gets `superseded_by` and stays available for questions
+(`LIVES_IN`, `WORKS_FOR`, `ROLE`, `USES_PRIMARY_<KIND>`), the old link gets `superseded_by` and stays available for questions
 about the past. A memory that is only partly outdated keeps its score, and the model is told which part ended.
 
 ### Four-signal recall, fused with RRF
@@ -103,23 +104,24 @@ quoted back to the model. This search matches words, not meaning, so a question 
 
 | config | current_state | historical | multi_hop | temporal_window | overall | judge overall | mean tokens_in | p50 latency |
 |---|---|---|---|---|---|---|---|---|
-| `last_n_turns` | 100% | 20% | 40% | 40% | 50% | 50% | 1877 | 2.4 s |
-| `vector_only` | 100% | 80% | 80% | 100% | 90% | 85% | 2187 | 3.7 s |
-| `hybrid_no_graph` | 100% | 80% | 80% | 100% | 90% | 90% | 2280 | 5.0 s |
-| `full` | 100% | 80% | 80% | 100% | 90% | 90% | 2418 | 4.6 s |
-| `full_no_supersession` | 100% | 80% | 80% | 100% | 90% | 90% | 2445 | 5.1 s |
+| `last_n_turns` | 100% | 20% | 40% | 40% | 50% | 50% | 1063 | 0.9 s |
+| `vector_only` | 100% | 100% | 100% | 100% | 100% | 100% | 1769 | 2.2 s |
+| `hybrid_no_graph` | 100% | 80% | 100% | 100% | 95% | 90% | 1861 | 2.7 s |
+| `full` | 100% | 80% | 60% | 100% | 85% | 80% | 1714 | 2.3 s |
+| `full_no_supersession` | 100% | 80% | 40% | 100% | 80% | 80% | 1907 | 2.5 s |
 
-- Memory helps a lot: 90% against 50% for a baseline that only sees the last session.
+- Memory helps a lot: 80–100% against 50% for a baseline that only sees the last session.
 - **`full` does not beat `vector_only`.** This data shows no benefit from keyword, graph or temporal search, or from
-  supersession; with 49–59 memories per user it may be too easy to tell them apart.
-- One run of 20 questions: one answer is 5 points overall and 20 within a category. `vector_only`'s lower judge score is one answer.
+  supersession; with about 50 memories per user it may be too easy to tell them apart.
+- One run of 20 questions: one answer is 5 points overall and 20 within a category. Most gaps between configs are one or
+  two answers.
+- Latency leaves out waits for pacing and rate-limit retries.
 
-Ignore the latency column: about half the answers include waiting for the provider's rate limit. Failures are listed in
-[eval/results.md](eval/results.md). The questions were written before the first run and never changed, but two
-extraction bugs found through that run were fixed before this one (`full` scored 85% before, `vector_only` 80%).
+Failures are listed in [eval/results.md](eval/results.md). The questions were written before the first run and never
+changed. Earlier runs, each with older extraction, scored 90% (`full`) and 90% (`vector_only`).
 
-**These scores are from before the latest extraction changes** (quoted words required, temperature 0) and from
-before the two context limits. They have not been measured again since.
+**Measured just before one fix:** 3 of the 180 messages lost a link because the model sent it as a bare list, and one
+`full` miss (multi_hop-2) traces to such a link. Bare lists are now read, but this has not been measured again.
 
 ## Sample trace
 
@@ -203,7 +205,10 @@ On Windows, run `demo.sh` from Git Bash. What you tell the agent is stored unenc
 - Entities are matched by normalised name only, with no embedding or LLM resolution.
 - Graph search follows 1 hop. "What database does the company I worked at in Austin use?" needs more and fails.
 - No clusters and no reranker.
-- `USES_PRIMARY` is too broad: a new main vehicle can mark a main instrument as outdated.
+- The model names the kind of a main tool (`USES_PRIMARY_EDITOR`). It is shown the kinds already saved, but if it still
+  names one kind two ways, both tools stay current.
+- A link the model sends without saying whether it still holds is dropped, unless it is a bare list that cannot replace a
+  fact. The memory's text is kept either way.
 - Secrets are caught by keyword, so one that is never called a password or key can be stored.
 - The evaluation is small. Telling the recall variants apart needs more memories and harder questions.
 - Token counts are estimates. In two tests with long, number-heavy text the model counted about 20% more than we did, so the

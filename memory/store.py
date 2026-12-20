@@ -9,6 +9,9 @@ import numpy as np
 
 DB_PATH = Path("data/memory.db")
 SINGLE_VALUED = {"LIVES_IN", "WORKS_FOR", "ROLE", "USES_PRIMARY"}
+# One main tool per kind, e.g. USES_PRIMARY_EDITOR.
+# shortcut: the model names the kind, so two names for one kind both stay current; map kinds if that still happens
+MAIN_TOOL = "USES_PRIMARY_"
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS memories(
@@ -93,7 +96,7 @@ def add_edge(
     """Supersession rules: docs/ARCHITECTURE.md. current=False means the fact had already ended."""
     edge_id = uuid.uuid4().hex
     rivals: list[str] = []
-    if relation in SINGLE_VALUED:
+    if relation in SINGLE_VALUED or relation.startswith(MAIN_TOOL):
         rivals = [
             row["id"]
             for row in conn.execute(
@@ -111,6 +114,18 @@ def add_edge(
     if current:
         conn.executemany("UPDATE edges SET superseded_by = ? WHERE id = ?", [(edge_id, r) for r in rivals])
     return edge_id
+
+
+def main_tools(conn: sqlite3.Connection) -> list[str]:
+    """The newest 20 current main tools as "(User, USES_PRIMARY_EDITOR, Vim)"."""
+    rows = conn.execute(
+        """SELECT s.name AS src, relation, d.name AS dst FROM edges
+           JOIN entities s ON s.id = src_entity JOIN entities d ON d.id = dst_entity
+           WHERE relation GLOB ? AND superseded_by IS NULL AND forgotten_at IS NULL
+           GROUP BY src_entity, relation, dst_entity ORDER BY max(edges.rowid) DESC LIMIT 20""",
+        (MAIN_TOOL + "*",),
+    )
+    return [f"({row['src']}, {row['relation']}, {row['dst']})" for row in rows]
 
 
 def replaced_by(conn: sqlite3.Connection, edge_id: str) -> list[str]:

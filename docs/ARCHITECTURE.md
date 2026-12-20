@@ -103,7 +103,8 @@ entities_fts  -- FTS5 over entities.name
 - Importance: 0.3 minor, 0.6 moderate, 0.9 identity-defining.
 - `event_time` resolved relative to `now`; default `now`. The model may return a bare date; store it as ISO-8601 UTC.
 - Triples: (entity, UPPER_SNAKE_RELATION, entity), e.g. (User, LIVES_IN, Bangalore). The user is always `User`.
-  A person's name is `NAME`, never `ROLE`.
+  A person's name is `NAME`, never `ROLE`. A main tool is `USES_PRIMARY_<KIND>`; one the user is only learning, trying or
+  using is `LEARNING`, `TRIED` or `USES`. The model sees the 20 newest current main tools, so it reuses their kind.
 - Only the user's message is extracted. The agent's answers repeat recalled memories, so saving them would
   duplicate facts and could turn a wrong answer into one.
 - Each memory carries a `quote`: the user's words that state it. Code drops a memory whose quote has words the message
@@ -113,10 +114,14 @@ entities_fts  -- FTS5 over entities.name
   drops memories that mention credentials, because an append-only store can't remove them.
 - The list may arrive as a JSON string and is read anyway; any other unusable reply is retried twice.
 - Each memory is validated on its own; an invalid one is dropped and its reason traced. An invalid
-  triple is dropped alone and its memory kept, unless the triple names a credential.
+  triple is dropped alone and its memory kept, unless the triple names a credential. A triple sent as a bare
+  `[src, relation, dst]` list counts as current, unless its relation can replace a fact: then it is dropped. A memory
+  repeated word for word is kept once.
 
 ## Supersession
-`SINGLE_VALUED = {LIVES_IN, WORKS_FOR, ROLE, USES_PRIMARY}`. A new edge is compared with the active edges
+`SINGLE_VALUED = {LIVES_IN, WORKS_FOR, ROLE, USES_PRIMARY}`, plus every `USES_PRIMARY_<KIND>`: one main tool per kind, so
+`USES_PRIMARY_EDITOR` and `USES_PRIMARY_LANGUAGE` don't replace each other. Plain `USES_PRIMARY` is only found in older
+databases, and a main tool with a kind does not replace it. A new edge is compared with the active edges
 (not superseded, not forgotten) that share its `(src_entity, relation)`:
 
 | New edge | Result |
