@@ -2,9 +2,9 @@
 
 const TIERS = {
   system: "Instructions",
-  pinned: "Current message",
   memories: "Memories",
   summary: "Summary of older messages",
+  earlier: "Matching earlier messages",
   recent: "Recent messages",
 };
 const SIGNALS = { semantic: "meaning", keyword: "shared words", graph: "connections", temporal: "date" };
@@ -24,7 +24,7 @@ let memories = [];
 /** Text always goes in as text nodes, never as HTML. */
 function el(tag, props = {}, ...children) {
   const node = Object.assign(document.createElement(tag), props);
-  node.append(...children.flat().filter((child) => child != null && child !== false));
+  node.append(...children.flat(2).filter((child) => child != null && child !== false));
   return node;
 }
 
@@ -38,6 +38,9 @@ function draw(id, data, build) {
 }
 
 const note = (text) => el("p", { className: "note" }, text);
+/** Three pulsing dots; screen readers hear "Loading". */
+const dots = () => el("div", { className: "dots", role: "img", ariaLabel: "Loading" }, el("i"), el("i"), el("i"));
+const typeLabel = (type) => el("span", { className: `type ${type}` }, TYPES[type]);
 const plural = (n, one, many = one + "s") => `${n.toLocaleString("en")} ${n === 1 ? one : many}`;
 const find = (turn, name) => turn?.spans.findLast((span) => span.span === name);
 const total = (tiers) => Object.values(tiers).reduce((sum, n) => sum + n, 0);
@@ -50,14 +53,14 @@ async function api(path, options) {
     throw new Error("The server isn't answering. Check that python -m live.server is still running.");
   }
   const body = await response.json();
-  if (!response.ok) throw new Error(body.error);
+  if (!response.ok) throw new Error(body.error, { cause: response.status });
   return body;
 }
 
 async function send(text) {
   $("problem").textContent = "";
   $("send").disabled = $("new").disabled = true;
-  const turn = { text, spans: [], answer: null, error: null, running: true, budget: 0, sheet: null };
+  const turn = { text, spans: [], answer: null, error: null, running: true, budget: 0, max: 0, sheet: null };
   try {
     const started = await api("/message", {
       method: "POST",
@@ -65,17 +68,30 @@ async function send(text) {
       body: JSON.stringify({ text, session }),
     });
     session = started.session;
+    turn.from = started.from;
     turns.push(turn);
     selected = turns.length - 1;
     $("text").value = "";
-    render();
-    $("log").scrollTop = $("log").scrollHeight;
-    document.querySelector(".canvas").scrollTop = 0;
-    let from = started.from;
+    save();
+  } catch (error) {
+    $("problem").textContent = error.message;
+    $("send").disabled = $("new").disabled = false;
+    return;
+  }
+  await follow(turn);
+}
+
+/** Shows a turn as it happens, until it is finished. Also picks one up again after a refresh. */
+async function follow(turn) {
+  $("send").disabled = $("new").disabled = true;
+  render();
+  $("log").scrollTop = $("log").scrollHeight;
+  document.querySelector(".canvas").scrollTop = 0;
+  try {
     while (turn.running) {
       await new Promise((resolve) => setTimeout(resolve, 250));
-      const { spans, ...rest } = await api(`/turn?session=${session}&from=${from}`);
-      from += spans.length;
+      const { spans, ...rest } = await api(`/turn?session=${session}&from=${turn.from}`);
+      turn.from += spans.length;
       turn.spans.push(...spans);
       const answered = !turn.answer && rest.answer;
       Object.assign(turn, rest);
@@ -83,13 +99,40 @@ async function send(text) {
       render();
       if (answered && selected === turns.length - 1) $("log").scrollTop = $("log").scrollHeight;
     }
+    save();
     memories = await api("/memories");
   } catch (error) {
     turn.running = false;
-    $("problem").textContent = error.message;
+    const restarted = error.cause === 404;
+    $("problem").textContent = restarted ? "The server was restarted before this message was finished. Send it again." : error.message;
+    if (restarted) save(); // not after a lost connection: a refresh looks like one, and must pick the turn up again
   }
   $("send").disabled = $("new").disabled = false;
   render();
+}
+
+// shortcut: one chat is kept for all tabs and the last one to save wins, store one per session if that matters
+const storage = new Promise((resolve) => {
+  const open = indexedDB.open("agent-memory", 1);
+  open.onupgradeneeded = () => open.result.createObjectStore("chat");
+  open.onsuccess = () => resolve(open.result);
+  open.onerror = () => resolve(null); // the page still works, but forgets the chat on refresh
+});
+
+/** Keeps the chat in this browser. localStorage would be too small for long messages. */
+async function save() {
+  const db = await storage;
+  db?.transaction("chat", "readwrite").objectStore("chat").put({ session, turns }, "latest");
+}
+
+async function saved() {
+  const db = await storage;
+  if (!db) return null;
+  return new Promise((resolve) => {
+    const request = db.transaction("chat").objectStore("chat").get("latest");
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => resolve(null);
+  });
 }
 
 /** Splits the messages that were sent into tiers. Every tier but the last is one message, or none if it is empty. */
@@ -173,7 +216,7 @@ function chat() {
       ? el("span", { className: "error" }, `No answer. ${turn.error}`)
       : turn.answer
         ? withBold(turn.answer)
-        : el("span", { className: "wait" }, turn.running ? "Working on it" : "No answer arrived.");
+        : turn.running ? dots() : el("span", { className: "wait" }, "No answer arrived.");
     return [
       el("p", { className: "who" }, "You"),
       button,
@@ -334,7 +377,7 @@ function sheetView(turn, isNew) {
   const grew = !before ? "" : change < 0 ? ` ${(-change).toLocaleString("en")} fewer than the message before.` : ` ${change.toLocaleString("en")} more than the message before.`;
   return [
     sheet,
-    note(`${size.toLocaleString("en")} of ${turn.budget.toLocaleString("en")} tokens allowed.${grew}`),
+    note(`${size.toLocaleString("en")} tokens.${grew} Older messages are summarized above ${turn.budget.toLocaleString("en")}; a long message or file may use up to ${turn.max.toLocaleString("en")}.`),
     compact && !compact.error && note(`${plural(compact.data.dropped_messages, "older message")} were folded into the summary to save space.`),
   ].filter(Boolean);
 }
@@ -389,23 +432,34 @@ function drawLinks(isNew) {
 
 function savedView(turn, span) {
   if (!turn) return note("Lasting facts are pulled out of your message and stored. Nothing is ever deleted: a changed fact is marked outdated.");
-  if (!span) return note(turn.running ? "Happens after the answer." : "Nothing was saved.");
+  if (!span) return turn.running ? dots() : note("Nothing was saved.");
   if (span.error) return failed(span, "Saving failed, so nothing from this message was stored.");
   const { saved, dropped } = span.data;
   const rows = saved.map((memory, i) => {
     const row = el(
       "li",
-      { className: "new" },
-      el("div", { className: "line" }, el("span", {}, memory.content), el("span", { className: "count" }, TYPES[memory.type])),
-      memory.triples.map((t) => [
-        t.replaced.length > 0 && el("p", {}, "Replaces ", el("s", {}, t.replaced.join(", ")), ", now marked outdated"),
-      ]).flat(),
+      {},
+      typeLabel(memory.type),
+      el(
+        "div",
+        {},
+        el("p", { className: "fact" }, memory.content),
+        memory.triples.map((t) =>
+          el(
+            "p",
+            { className: "link" },
+            `${t.src} ${t.relation.toLowerCase().replaceAll("_", " ")} `,
+            t.replaced.length > 0 && [el("s", { title: "Now marked outdated" }, t.replaced.join(", ")), " → "],
+            el("b", {}, t.dst),
+          ),
+        ),
+      ),
     );
     row.style.setProperty("--i", i);
     return row;
   });
   return [
-    saved.length ? el("ul", { className: `rows ${arriving()}` }, rows) : note("No lasting facts in this message, so nothing was saved."),
+    saved.length ? el("ul", { className: `rows saved ${arriving()}` }, rows) : note("No lasting facts in this message, so nothing was saved."),
     dropped.length > 0 && note(`Rejected by the checks: ${dropped.join("; ")}`),
   ].filter(Boolean);
 }
@@ -443,7 +497,7 @@ function allView(fresh) {
         "div",
         { className: "line" },
         el("span", {}, el("span", { className: "text" }, memory.content), outdatedBadge(memory)),
-        el("span", { className: "count" }, `${TYPES[memory.type]}, recalled ${memory.hits}×`),
+        el("span", { className: "count" }, typeLabel(memory.type), ` recalled ${memory.hits}×`),
       ),
     ),
   );
@@ -472,12 +526,21 @@ $("new").onclick = () => {
   session = null;
   turns = [];
   selected = -1;
+  save();
   render();
   $("text").focus();
 };
 
 new ResizeObserver(() => drawLinks(false)).observe($("stage"));
 render();
+saved().then((chat) => {
+  if (!chat?.turns.length || turns.length) return;
+  ({ session, turns } = chat);
+  selected = turns.length - 1;
+  render();
+  $("log").scrollTop = $("log").scrollHeight;
+  if (turns.at(-1).running) follow(turns.at(-1));
+});
 api("/memories").then(
   (all) => {
     memories = all;

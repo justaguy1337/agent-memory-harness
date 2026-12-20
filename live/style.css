@@ -7,7 +7,7 @@
   --amber: oklch(84% .19 80.46); --amber-tint: oklch(95.5% .05 88); --on-amber: oklch(16% .018 95);
   --teal-ink: oklch(43% .074 188); --error: oklch(48% .17 28); --night-error: oklch(80% .11 28);
   /* tiers: any two that can touch stay distinct for color-blind readers */
-  --system: #a9a9a9; --pinned: #5f5f5f; --memories: #00b894; --summary: #f47230; --recent: #257de0;
+  --system: #a9a9a9; --earlier: #5f5f5f; --memories: #00b894; --summary: #f47230; --recent: #257de0;
   --sans: "Albert Sans", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --mono: "JetBrains Mono", "Cascadia Mono", ui-monospace, Consolas, monospace;
   --ease: cubic-bezier(.16, 1, .3, 1);
@@ -36,7 +36,8 @@ h2 { font-size: 1.1875rem; font-weight: 600; line-height: 1.3 }
 #log { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 24px 20px }
 .who { margin-bottom: 6px; color: var(--night-muted); font-size: .875rem }
 .chat .message { display: block; width: 100%; padding: 11px 14px; border-radius: 8px; background: var(--night-raised);
-  text-align: left; font-size: 1rem; white-space: pre-wrap; overflow-wrap: anywhere }
+  text-align: left; font-size: 1rem; white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 40vh; overflow-y: auto }
 .chat .message[aria-pressed=true] { border-color: var(--amber) }
 .answer { margin: 18px 0 32px; white-space: pre-wrap; overflow-wrap: anywhere; max-width: 68ch }
 .answer .wait { color: var(--night-muted) }
@@ -68,6 +69,12 @@ textarea::placeholder { color: var(--night-muted) }
 .count, .note { color: var(--muted) }
 .note { max-width: 68ch }
 .note + *, .rows + .note { margin-top: 12px }
+.dots { display: flex; gap: 6px; padding: 8px 0 }
+.dots i { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); animation: pulse 1.2s ease-in-out infinite }
+.dots i:nth-child(2) { animation-delay: .15s }
+.dots i:nth-child(3) { animation-delay: .3s }
+.chat .dots i { background: var(--amber) }
+@keyframes pulse { 0%, 60%, 100% { opacity: .25 } 30% { opacity: 1 } }
 .error { color: var(--error); overflow-wrap: anywhere }
 .mono { font-family: var(--mono); font-size: .8125rem; color: var(--muted); font-variant-numeric: tabular-nums; overflow-wrap: anywhere }
 .rows { list-style: none; padding: 0; border-top: 1px solid var(--rule) }
@@ -80,7 +87,14 @@ textarea::placeholder { color: var(--night-muted) }
 .outdated .text { color: var(--muted); text-decoration: line-through }
 .badge { display: inline-block; padding: 0 6px; border: 1px solid var(--edge); border-radius: 2px; font-size: .8125rem }
 .new { background: var(--amber-tint) }
-.rows > li.new { padding-inline: 10px; margin-inline: -10px }
+.type { display: inline-block; padding: 1px 8px; border-radius: 3px; font-size: .8125rem; font-weight: 600;
+  background: oklch(93% .045 var(--hue)); color: oklch(38% .09 var(--hue)) }
+.type.semantic { --hue: 175 } .type.episode { --hue: 255 } .type.viewpoint { --hue: 310 }
+.rows.saved > li { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 14px; align-items: baseline; padding: 14px 0 }
+.saved .type { justify-self: start }
+.fact { font-size: 1.1875rem; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere }
+.link { margin-top: 4px; color: var(--muted); overflow-wrap: anywhere }
+.link b { color: var(--ink); font-weight: 600 }
 
 /* pages: one per message */
 .steps { display: flex; gap: 10px; align-items: center; margin-bottom: 14px }
@@ -118,15 +132,15 @@ textarea::placeholder { color: var(--night-muted) }
 .sheet + .note { margin-top: 16px }
 .sheet.blank { min-height: 320px; padding: 16px; font-size: 1rem }
 .part { padding: 7px 14px 10px; overflow-wrap: anywhere; background: color-mix(in oklab, var(--tier) var(--mix, 16%), var(--raised)) }
-.part.system { --tier: var(--system) } .part.pinned { --tier: var(--pinned); --mix: 24% } .part.memories { --tier: var(--memories); --mix: 20% }
+.part.system { --tier: var(--system) } .part.earlier { --tier: var(--earlier); --mix: 24% } .part.memories { --tier: var(--memories); --mix: 20% }
 .part.summary { --tier: var(--summary) } .part.recent { --tier: var(--recent); --mix: 11% }
 .label { display: flex; flex: none; gap: 10px; justify-content: space-between }
 .label b { margin-right: auto; font-weight: 600 }
+.label :is(button, span) { flex: none; white-space: nowrap }
 .label span { font-variant-numeric: tabular-nums }
 .label button { padding: 0; border: 0; background: none; color: var(--ink); text-decoration: underline; text-underline-offset: 3px }
 .part:not(.open):is(.system, .summary, .recent) .body > p:not(.since) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden }
-.open .body { white-space: pre-wrap }
-.part.pinned .body { font-size: 1rem; font-weight: 600 }
+.open .body, .part.earlier .body { white-space: pre-wrap }
 .part.recent p + p { margin-top: 6px }
 .placed { margin-inline: -14px; padding: 1px 14px }
 .placed.on { background: var(--memories); color: var(--ink) }

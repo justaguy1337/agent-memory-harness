@@ -23,6 +23,7 @@ class State(BaseModel):
     invalid_streak: int = 0
     messages: list[dict[str, Any]]  # turns not yet folded into summary
     summary: str = ""
+    archive: list[dict[str, Any]] = []  # the folded messages themselves, searched when a question matches them
     sent: list[dict[str, Any]] = []  # what the latest LLM call was given, for the live page
     now: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))  # when the task started
     memories: list[tuple[float, str]] | None = None  # (score, line); None = not recalled yet for this task
@@ -118,7 +119,8 @@ def _fail(state: State, error: str) -> None:
 def _recall(state: State, use: Set[str]) -> None:
     """Once per task, so the query is embedded once however many steps the task takes."""
     try:
-        results = recall.recall(state.task, state.now, use=use, session_id=state.session_id, step=state.step + 1)
+        query = assembler.ends(state.task)  # the embedding model only reads the start of a very long text
+        results = recall.recall(query, state.now, use=use, session_id=state.session_id, step=state.step + 1)
         state.memories = [(r.score, assembler.memory_line(r.memory)) for r in results]
     except Exception:
         state.memories = []  # fail-open: recall has already traced the error
@@ -153,6 +155,7 @@ def _load_or_start(task: str, session_id: str, now: datetime) -> State:
             task_start_step=old.step,
             messages=[*old.messages, user],
             summary=old.summary,
+            archive=old.archive,
             now=now,
         )
     if old.task != task:
