@@ -37,7 +37,7 @@ answer or step cap → trace → extract memories from the turn (fail-open).
 |---|---|
 | `harness/llm.py` | `chat()` on Nemotron + `embed()` on Gemini; retries 429/5xx/timeout, exp backoff + jitter, max 4; 429 waits add up to 60 s, the rest to 15 s; a wait the provider asks for (`Retry-After`, or `retryDelay` from Google) replaces the backoff (over 60 s: fail at once); chat requests start at least `MIN_GAP_S` = 2 s apart; span latency leaves out these waits (`data.waited_ms`) |
 | `harness/tools.py` | Registry: name, description, pydantic args, fn, timeout_s. Errors returned as tool results; max 2 repairs per call |
-| `harness/loop.py` | `run(task, session_id, max_steps=10, now=None, use=ALL, remember=True)`, the last two for the evaluation; recalls once per task, ingests at the end; states thinking → tool → observe → done/failed; state persisted to `state/<session_id>.json` |
+| `harness/loop.py` | `run(task, session_id, max_steps=10, now=None, use=ALL, remember=True)`, the last two for the evaluation; recalls once per task, ingests at the end; states thinking → tool → observe → done/failed; state persisted to `state/<session_id>.json`; an unfinished task resumes when the same task is sent again, and any other task is refused |
 | `context/assembler.py` | Builds messages from tiers within budget; emits `context` span with per-tier tokens |
 | `context/archive.py` | Finds passages of folded messages that match the question (in-memory FTS5 with stemming, no embeddings) |
 | `context/compactor.py` | Summarizes dropped turns into rolling summary; handles provider context-length error (compact + retry once) |
@@ -47,7 +47,7 @@ answer or step cap → trace → extract memories from the turn (fail-open).
 | `memory/ingest.py` | `ingest(turns, now)`: extract → embed → resolve → store, in one transaction; emits the `extract` span |
 | `memory/recall.py` | 4 signals, RRF, adjustments, `use=` flags for ablation |
 | `obs/trace.py`, `obs/view.py`, `obs/page.py` | JSONL spans; CLI viewer (steps, context breakdown, recall attribution); the same as one HTML file with `--html` |
-| `live/server.py`, `live/index.html`, `live/app.js`, `live/style.css` | Local web page: chat beside what memory does with each message. Polls the trace while `loop.run` works in a thread; one message at a time; database `data/memory.db`. Shows the text in `State.sent`: the messages given to the latest LLM call, saved with the session just before the call. The browser keeps the latest chat in IndexedDB and resumes polling after a refresh |
+| `live/server.py`, `live/index.html`, `live/app.js`, `live/style.css` | Local web page: chat beside what memory does with each message. Polls the trace while `loop.run` works in a thread; one message at a time; database `data/memory.db`. Shows the text in `State.sent`: the messages given to the latest LLM call, saved with the session just before the call. The browser keeps the latest chat in IndexedDB and resumes polling after a refresh. A turn cut off by a server stop is marked failed when the next message arrives, so the chat can go on |
 | `eval/` | Scripted users, questions, `run.py`, `results.md`. Finished work is cached by data, models and code; rate limits pause the run, a daily quota stops it |
 | `main.py` | Command line: one message, always in a new session |
 | `scripts/` | `demo.sh` (runs `scenario_moved.py`, then shows its trace), `long_session.py` (150 turns at a 2000-token budget) |

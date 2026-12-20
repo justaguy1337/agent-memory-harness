@@ -191,11 +191,12 @@ python -m eval.run --judge                    # the ablation; pauses on rate lim
 ```
 
 The live page shows each message as it is handled: which memories were looked up and how each score was reached, what
-was sent to the model, and which facts were saved or replaced. It shares `data/memory.db` with `main.py`. The latest chat is kept in the browser,
-so a refresh does not lose it; "New conversation" clears it.
+was sent to the model, and which facts were saved or replaced. It shares `data/memory.db` with `main.py`. The latest chat
+is kept in the browser, so a refresh does not lose it, even while an answer is loading; "New conversation" clears it.
+If the server stops during an answer, that answer is lost and the page asks you to send the message again.
 
 On Windows, run `demo.sh` from Git Bash. What you tell the agent is stored unencrypted in `data/`, `state/` and
-`traces/`, and is sent to NVIDIA and Google.
+`traces/`, and is sent to NVIDIA and Google. The live page also keeps its latest chat unencrypted in your browser.
 
 ## Limitations and next steps
 
@@ -208,6 +209,7 @@ On Windows, run `demo.sh` from Git Bash. What you tell the agent is stored unenc
 - Token counts are estimates. In two tests with long, number-heavy text the model counted about 20% more than we did, so the
   128,000 maximum can mean over 150,000 real tokens.
 - A long message is sent twice, once to answer it and once to extract memories from it.
+- The live page keeps one chat per browser: with two tabs open, the last one to save wins.
 - Two hosted providers with free-tier limits. Calls wait out a rate limit, so the demo can take a few minutes; if it
   still prints `429`, run it again later. Google's free tier also allowed 1,000 embedding requests a day in December
   2026; once they are used up, the agent answers without memory and saves nothing until the quota resets.
