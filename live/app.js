@@ -1,12 +1,13 @@
 "use strict";
 
+/** Short names for the bar's legend; the parts themselves use PARTS. */
 const TIERS = {
   system: "Instructions",
   memories: "Memories",
-  facts: "Connected facts",
-  summary: "Summary of older messages",
-  earlier: "Matching earlier messages",
-  recent: "Recent messages",
+  facts: "Linked facts",
+  summary: "Summary",
+  earlier: "Older matches",
+  recent: "Conversation",
 };
 const SIGNALS = { semantic: "meaning", keyword: "shared words", graph: "connections", temporal: "date" };
 const TYPES = { semantic: "fact", episode: "event", viewpoint: "opinion" };
@@ -338,13 +339,62 @@ function point(i) {
 
 const WHO = { user: "You", assistant: "Agent", model: "Agent", tool: "Tool" };
 
-function said(message) {
+/** Each part of what the model read, in plain words: a title and why it is there. */
+const PARTS = {
+  system: ["Its standing instructions", "The same every time."],
+  memories: ["What it remembered about you", "Found in memory because they match your message."],
+  facts: ["Facts linked to you", "Pulled in through connections between memories."],
+  summary: ["Summary of the earlier chat", "Older messages, shortened to save space."],
+  earlier: ["Older messages that match", "Exact words from earlier in this chat that match your message."],
+  recent: ["The conversation", "The latest messages, word for word."],
+};
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const month = (date) => `${MONTHS[+date.slice(5, 7) - 1]} ${date.slice(0, 4)}`; // "2026-12" → "Dec 2026"
+const day = (date) => `${MONTHS[+date.slice(5, 7) - 1]} ${+date.slice(8, 10)}`; // "2026-12-21" → "Dec 21"
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+/** The lines of a part, without the header line written for the model and without the "- " bullets. */
+const linesOf = (part) => part.messages[0].content.split("\n").slice(1).map((line) => line.replace(/^- /, ""));
+
+function words(message) {
   const text = typeof message.content === "string" ? message.content : String(message.content?.error ?? message.content?.result ?? "");
   const calls = (message.tool_calls ?? []).map((call) => `${call.name} ${JSON.stringify(call.args)}`);
-  return el("p", {}, el("b", {}, `${WHO[message.role] ?? message.role} `), [text, ...calls].filter(Boolean).join(" "));
+  return [text, ...calls].filter(Boolean).join(" ");
 }
 
-/** The text that was sent, in order. Long messages are folded; the small pages above show true proportions. */
+/** "[semantic, 2026-12-21] User lives in Oslo." → the sentence, with "fact · Dec 21" beside it. */
+function memoryRow(line, recalled) {
+  const i = recalled.findIndex((memory) => line.endsWith(`] ${memory.content}`));
+  const [, type, date, extra = "", text] = line.match(/^\[(\w+), ([\d-]+)(?:, ([^\]]*))?\] (.*)$/) ?? [null, "", "", "", line];
+  const state = extra.startsWith("outdated:") ? "partly outdated" : extra ? "outdated" : "";
+  const row = el("li", { className: recalled[i]?.outdated ? "placed outdated" : "placed" },
+    el("span", { className: "text" }, text),
+    el("span", { className: "meta" }, [TYPES[type], date && day(date), state].filter(Boolean).join(" · ")));
+  if (i >= 0) row.dataset.i = i;
+  return row;
+}
+
+/** "User LIVES_IN Oslo (2026-12 →)" → "Lives in Oslo", "since Dec 2026". A fact with an end date has changed. */
+function factRow(line) {
+  const match = line.match(/^(.+?) ([A-Z][A-Z0-9_]*) (.+) \((\d{4}-\d{2}) →(?: (\d{4}-\d{2}|ended))?\)$/);
+  if (!match) return el("li", {}, el("span", { className: "text" }, line));
+  const [, src, relation, dst, from, to] = match;
+  const verb = relation.toLowerCase().replaceAll("_", " ");
+  const phrase = (src === "User" ? "" : `${src} `) + (relation.includes("_") ? verb : `${verb}:`); // "lives in", "name:"
+  const span = !to ? `since ${month(from)}` : to === "ended" ? "ended" : `${month(from)} – ${month(to)}`;
+  return el("li", { className: to ? "outdated" : "" },
+    el("span", { className: "text" }, `${capital(phrase)} `, el("b", {}, dst)),
+    el("span", { className: "meta" }, span));
+}
+
+function bubble(message, isNew) {
+  const side = message.role === "user" ? "you" : "them";
+  return el("div", { className: `msg ${side}${isNew === false ? " old" : ""}` },
+    el("div", { className: "who" }, WHO[message.role] ?? message.role, isNew && el("span", { className: "tag-new" }, "new")),
+    el("p", { className: "fold" }, words(message)));
+}
+
+
+/** The text that was sent, in plain words: what each part is, and its contents without the model's formatting. */
 function sheetView(turn, isNew) {
   const sheet = el("div", { className: "sheet" });
   if (!turn) {
@@ -361,52 +411,45 @@ function sheetView(turn, isNew) {
   const recalled = find(turn, "recall")?.data ?? [];
   if (isNew) sheet.classList.add("arriving");
   for (const part of turn.sheet) {
-    const box = el("div", { className: `part ${part.tier}` });
-    const body = el("div", { className: "body" });
-    if (part.tier === "memories") {
-      const [head, ...lines] = part.messages[0].content.split("\n");
-      body.append(el("p", {}, head));
-      for (const line of lines) {
-        const i = recalled.findIndex((memory) => line.endsWith(`] ${memory.content}`));
-        const row = el("p", { className: recalled[i]?.outdated ? "placed outdated" : "placed" }, el("span", { className: "text" }, line));
-        if (i >= 0) row.dataset.i = i;
-        body.append(row);
-      }
-    } else if (part.tier === "facts") {
-      const [head, ...lines] = part.messages[0].content.split("\n");
-      body.append(el("p", {}, head));
-      // a fact with an end date has changed since: shown like an outdated memory
-      for (const line of lines) body.append(el("p", { className: / → (\d{4}-\d{2}|ended)\)$/.test(line) ? "outdated" : "" }, el("span", { className: "text" }, line)));
-    } else if (part.tier === "recent") {
+    const [title, why] = PARTS[part.tier] ?? [TIERS[part.tier] ?? part.tier, ""];
+    const box = el("section", { className: `part t-${part.tier}` },
+      el("header", {}, el("h3", {}, title), el("span", { className: "size" }, plural(part.tokens, "token"))),
+      why && el("p", { className: "why" }, why));
+    if (part.tier === "memories") box.append(el("ul", {}, linesOf(part).map((line) => memoryRow(line, recalled))));
+    else if (part.tier === "facts") box.append(el("ul", {}, linesOf(part).map(factRow)));
+    else if (part.tier === "earlier") box.append(...linesOf(part).map((line) => el("p", { className: "fold quote" }, line)));
+    else if (part.tier === "summary") box.append(el("p", { className: "fold" }, linesOf(part).join("\n")));
+    else if (part.tier === "recent") {
+      // messages that weren't in the previous message's context are new
       const earlier = turns[selected - 1]?.sheet?.find((other) => other.tier === "recent")?.messages ?? [];
       const last = JSON.stringify(earlier.at(-1));
       const start = part.messages.findIndex((message) => JSON.stringify(message) === last) + 1;
-      part.messages.forEach((message, i) => {
-        if (start && i === start) body.append(el("p", { className: "since" }, el("span", {}, `New since message ${selected}`)));
-        body.append(said(message));
-      });
-    }
-    else body.append(el("p", {}, part.messages[0].content));
-    const label = el("div", { className: "label" }, el("b", {}, TIERS[part.tier]), el("span", {}, part.tokens.toLocaleString("en")));
-    box.append(label, body);
+      box.append(el("div", { className: "talk" }, part.messages.map((message, i) => bubble(message, start ? i >= start : null))));
+    } else box.append(el("p", { className: "fold" }, part.messages[0].content));
     sheet.append(box);
   }
+  const bar = el("div", { className: "bar", role: "img", ariaLabel: turn.sheet.map((p) => `${TIERS[p.tier]} ${p.tokens}`).join(", ") },
+    turn.sheet.map((part) => el("i", { className: `t-${part.tier}`, style: `flex: ${part.tokens}` })));
+  const legend = el("ul", { className: "legend" }, turn.sheet.map((part) => el("li", { className: `t-${part.tier}` }, `${TIERS[part.tier]} ${part.tokens.toLocaleString("en")}`)));
   const before = turns[selected - 1] && find(turns[selected - 1], "context")?.data;
   const change = before ? size - total(before) : 0;
   const compact = find(turn, "compact");
-  const grew = !before ? "" : change < 0 ? ` ${(-change).toLocaleString("en")} fewer than the message before.` : ` ${change.toLocaleString("en")} more than the message before.`;
+  const grew = !before ? "" : change < 0 ? `${(-change).toLocaleString("en")} fewer than the message before. ` : `${change.toLocaleString("en")} more than the message before. `;
   return [
+    el("p", { className: "lead" }, "To answer, the model read ", el("b", {}, plural(size, "token")), ` in ${plural(turn.sheet.length, "part")}:`),
+    bar,
+    legend,
     sheet,
-    note(`${size.toLocaleString("en")} tokens.${grew} Older messages are summarized above ${turn.budget.toLocaleString("en")}; a long message or file may use up to ${turn.max.toLocaleString("en")}.`),
+    note(`${grew}Older messages are summarized above ${turn.budget.toLocaleString("en")} tokens; a long message or file may use up to ${turn.max.toLocaleString("en")}.`),
     compact && !compact.error && note(`${plural(compact.data.dropped_messages, "older message")} were folded into the summary to save space.`),
   ].filter(Boolean);
 }
 
-/** Offers "Show all" on parts where some text is folded away. */
+/** Offers "Show all" on parts where some text is cut short. */
 function foldParts() {
   for (const box of document.querySelectorAll(".part:not(.open)")) {
-    const hidden = [...box.querySelectorAll(".body > p")].some((p) => p.scrollHeight > p.clientHeight + 2);
-    let button = box.querySelector("button");
+    const hidden = [...box.querySelectorAll(".fold")].some((p) => p.scrollHeight > p.clientHeight + 2);
+    let button = box.querySelector("header button");
     if (hidden && !button) {
       button = el("button", { type: "button" }, "Show all");
       button.onclick = () => {
@@ -414,7 +457,7 @@ function foldParts() {
         button.textContent = open ? "Show less" : "Show all";
         drawLinks(false);
       };
-      box.querySelector(".label").insertBefore(button, box.querySelector(".label span"));
+      box.querySelector("header").insertBefore(button, box.querySelector("header .size"));
     } else if (!hidden) button?.remove();
   }
 }
