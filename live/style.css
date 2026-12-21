@@ -57,6 +57,7 @@ textarea::placeholder { color: var(--night-muted) }
 .chat #send:hover:not(:disabled) { background: oklch(88% .17 85) }
 #problem { color: var(--night-error); font-size: .9375rem }
 #problem:not(:empty) { margin-top: 8px }
+#problem.note-only { color: var(--night-muted) }
 .chat .actions { display: flex; gap: 8px }
 .who-am-i { flex-basis: 100%; display: flex; align-items: center; gap: 8px; color: var(--night-muted); font-size: .875rem }
 .who-am-i::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--amber) }
@@ -113,6 +114,9 @@ textarea::placeholder { color: var(--night-muted) }
   width: 36px; height: 36px; padding: 0; border-color: transparent; color: var(--night-muted) }
 .config .reveal:hover:not(:disabled) { background: var(--night); border-color: transparent; color: var(--night-text) }
 .config .reveal[aria-pressed=true] .eye, .config .reveal[aria-pressed=false] .eye-off { display: none }
+#account-problem { color: var(--night-error); font-size: .9375rem }
+#account-problem:empty { display: none }
+#account-problem.note-only { color: var(--night-text) }
 #config-problem { margin: 14px 20px 0; color: var(--night-error); font-size: .9375rem }
 #config-problem:empty { display: none }
 

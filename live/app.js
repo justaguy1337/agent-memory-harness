@@ -73,8 +73,26 @@ async function api(path, options = {}) {
   return body;
 }
 
-async function send(text) {
-  $("problem").textContent = "";
+const RESET = "This chat was no longer on the server (a demo resets when the server restarts, or after 24 hours), "
+  + "so it was cleared and your message starts a new conversation.";
+
+/** Shows a problem under the message box; a note (like a reset) isn't an error, so it isn't red. */
+function problem(text, isNote = false) {
+  $("problem").textContent = text;
+  $("problem").classList.toggle("note-only", isNote);
+}
+
+/** Forgets the chat in this browser, so a new message can't look like it continues one the server has lost. */
+function clearChat() {
+  session = null;
+  turns = [];
+  selected = -1;
+  save();
+  render();
+}
+
+async function send(text, note = "") {
+  problem(note, true);
   $("send").disabled = $("new").disabled = true;
   const turn = { text, spans: [], answer: null, error: null, running: true, budget: 0, max: 0, sheet: null };
   try {
@@ -90,7 +108,11 @@ async function send(text) {
     $("text").value = "";
     save();
   } catch (error) {
-    $("problem").textContent = error.message;
+    if (error.cause === 410 && session) {
+      clearChat();
+      return send(text, RESET); // once: with no session the server can't answer 410 again
+    }
+    problem(error.message);
     $("send").disabled = $("new").disabled = false;
     return;
   }
@@ -120,7 +142,7 @@ async function follow(turn) {
   } catch (error) {
     turn.running = false;
     const restarted = error.cause === 404;
-    $("problem").textContent = restarted ? "The server was restarted before this message was finished. Send it again." : error.message;
+    problem(restarted ? "The server was restarted before this message was finished. Send it again." : error.message);
     if (restarted) save(); // not after a lost connection: a refresh looks like one, and must pick the turn up again
   }
   $("send").disabled = $("new").disabled = false;
@@ -617,12 +639,19 @@ function configProblem(text) {
   $("config-problem").textContent = text;
 }
 
+/** Login and sign-up messages, shown next to the login fields. A note isn't an error, so it isn't red. */
+function accountProblem(text, isNote = false) {
+  $("account-problem").textContent = text;
+  $("account-problem").classList.toggle("note-only", isNote);
+}
+
 /** Disables the button while Supabase answers, so a slow network can't send the form twice. */
 async function busy(button, label, work) {
   const idle = button.textContent;
   button.disabled = true;
   button.textContent = label;
   configProblem("");
+  accountProblem("");
   try {
     await work();
   } finally {
@@ -646,15 +675,17 @@ $("save-keys").onclick = () => {
 $("log-in").onclick = () =>
   busy($("log-in"), "Logging in…", async () => {
     const { error } = await auth.auth.signInWithPassword(credentials());
-    if (error) return configProblem(error.message);
+    if (error) return accountProblem(error.message);
     location.reload(); // simplest way to load this account's chat and memory
   });
 $("sign-up").onclick = () =>
   busy($("sign-up"), "Creating…", async () => {
     const { data, error } = await auth.auth.signUp({ ...credentials(), options: { emailRedirectTo: location.origin } });
-    if (error) return configProblem(error.message);
+    if (error) return accountProblem(error.message);
     if (data.session) return location.reload();
-    configProblem("Check your email to confirm the account, then log in.");
+    // Supabase answers an existing address like a new one, but with no identities
+    if (data.user?.identities?.length === 0) return accountProblem("That email already has an account. Log in instead.");
+    accountProblem(`We sent a confirmation link to ${credentials().email}. Click it once, then come back and log in.`, true);
   });
 /** Demo needs both keys: it saves them and goes to the chat, or points at the empty ones and stays here. */
 $("demo").onclick = () => {
@@ -696,6 +727,19 @@ for (const button of document.querySelectorAll(".reveal")) {
 // masked again whenever the dialog closes, so keys aren't left on screen
 $("config").addEventListener("close", () => ["nvidia-key", "gemini-key"].forEach((id) => reveal(id, false)));
 
+/** After an email link, Supabase puts the outcome in the address after "#". Reads an error in plain words and
+ * cleans the address, so it isn't shown or reused. Must run before the Supabase client reads the address. */
+function emailLinkProblem() {
+  const hash = new URLSearchParams(location.hash.slice(1));
+  if (!hash.has("error") && !hash.has("error_code")) return "";
+  history.replaceState(null, "", location.pathname + location.search);
+  if (hash.get("error_code") === "otp_expired") {
+    return "That email link has expired or was already used. Some email apps open links to check them, which uses them up, "
+      + "so your account may already be confirmed: try logging in. If that fails, create the account again for a new link.";
+  }
+  return `The email link didn't work: ${hash.get("error_description") ?? hash.get("error")}.`;
+}
+
 /** Loads Supabase only if the server has it set up. */
 async function setUpLogin() {
   const config = await (await fetch("/config")).json();
@@ -709,15 +753,25 @@ async function setUpLogin() {
   });
   auth = window.supabase.createClient(config.supabase_url, config.supabase_key);
   account = (await auth.auth.getSession()).data.session?.user ?? null;
+  if (location.hash.includes("access_token")) history.replaceState(null, "", location.pathname + location.search); // a confirm link that worked
 }
 
 new ResizeObserver(() => drawLinks(false)).observe($("stage"));
 render();
+const linkProblem = emailLinkProblem();
 await setUpLogin().catch((error) => configProblem(error.message));
 showAccount();
-if (!localStorage.getItem("nvidia-key") || !localStorage.getItem("gemini-key")) $("config").showModal();
-saved().then((chat) => {
+accountProblem(linkProblem);
+if (linkProblem || !localStorage.getItem("nvidia-key") || !localStorage.getItem("gemini-key")) $("config").showModal();
+saved().then(async (chat) => {
   if (!chat?.turns.length || turns.length) return;
+  // the server may have lost this chat while the page was closed; if we can't tell, keep it
+  const { exists } = chat.session ? await api(`/session?session=${chat.session}`).catch(() => ({ exists: true })) : { exists: true };
+  if (!exists) {
+    clearChat();
+    return problem("This chat was no longer on the server (a demo resets when the server restarts, or after 24 hours), so it was cleared.", true);
+  }
+  if (turns.length) return; // a message was sent while we asked
   ({ session, turns } = chat);
   selected = turns.length - 1;
   render();
@@ -729,5 +783,5 @@ api("/memories").then(
     memories = all;
     render();
   },
-  (error) => ($("problem").textContent = error.message),
+  (error) => problem(error.message),
 );
