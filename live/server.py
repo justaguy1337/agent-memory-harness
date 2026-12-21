@@ -201,8 +201,9 @@ def _restore(root: Path) -> bool:
                 with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
                     archive.extractall(unpacked)  # extractall drops absolute paths and ".." parts
                 unpacked.rename(root)
-            elif response.status_code in (400, 404) and "not found" in response.text.lower():
+            elif response.status_code in (400, 404) and "object not found" in response.text.lower():
                 root.mkdir(parents=True)  # a new account: nothing stored yet
+            # anything else, like "Bucket not found", must not pass for a new account: it would start empty
             else:
                 return False
         except (httpx2.HTTPError, zipfile.BadZipFile, OSError):
@@ -221,16 +222,19 @@ def _save_copy(root: Path) -> None:
             for path in sorted((root / part).rglob("*")):
                 if path.is_file() and path.suffix != ".tmp":
                     archive.write(path, path.relative_to(root).as_posix())
+    reason = ""
     for _ in range(2):
         try:
             response = _storage("POST", root, content=buffer.getvalue(),
                                 headers={"Content-Type": "application/zip", "x-upsert": "true"})
             if response.status_code == 200:
                 return
-        except httpx2.HTTPError:
-            pass
+            reason = f"{response.status_code} {response.text[:300]}"  # Supabase's answer says what it rejected
+        except httpx2.HTTPError as error:
+            reason = repr(error)
     # shortcut: only the server log hears of it, show it on the page if uploads ever fail in practice
-    print(f"couldn't copy {root.name} to Supabase Storage; it is only on this disk until the next restart", file=sys.stderr)
+    print(f"couldn't copy {root.name} to Supabase Storage ({reason}); it is only on this disk until the next restart",
+          file=sys.stderr, flush=True)
 
 
 def _account(token: str) -> str | None:
@@ -350,6 +354,8 @@ def main() -> None:
     public = HOSTS != {"localhost", "127.0.0.1"}
     server = ThreadingHTTPServer(("0.0.0.0" if public else "127.0.0.1", PORT), Handler)
     threading.Thread(target=_expire_forever, daemon=True).start()
+    if _setting("SUPABASE_URL") and not _setting("SUPABASE_SERVICE_KEY"):
+        print("SUPABASE_SERVICE_KEY is not set: accounts aren't copied to Storage, so a restart erases them", file=sys.stderr)
     print(f"open http://localhost:{PORT}  (Ctrl+C stops it)")
     try:
         server.serve_forever()

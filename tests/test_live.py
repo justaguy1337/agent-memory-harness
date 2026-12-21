@@ -302,3 +302,12 @@ def test_a_chat_the_server_lost_is_reported_not_continued(url, monkeypatch):
     status, body = request(f"{url}/message", {"text": "and again", "session": session})
     assert (status, json.loads(body)["reset"]) == (410, True)
     assert send(url, "and again")[1]["answer"] == "fresh"  # what the page does next: a new conversation
+
+
+def test_a_missing_bucket_is_not_taken_for_a_new_account(url, storage, monkeypatch):
+    """Supabase says "Bucket not found" with the same status as a missing file; starting empty would lose memory."""
+    monkeypatch.setattr(server.httpx2, "request", lambda *a, **k: SimpleNamespace(
+        status_code=400, text='{"statusCode":"404","error":"Bucket not found","message":"Bucket not found"}'))
+    status, _ = request(f"{url}/memories", Authorization="Bearer good")
+    assert status == 503
+    assert not (server.DATA / "users" / USER).exists()
