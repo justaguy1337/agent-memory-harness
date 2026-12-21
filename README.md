@@ -208,13 +208,41 @@ python scripts/long_session.py                # 150 turns within a 2000-token bu
 python -m eval.run --judge                    # the ablation; pauses on rate limits and resumes by itself
 ```
 
-The live page shows each message as it is handled: which memories were looked up and how each score was reached, what
-was sent to the model, and which facts were saved or replaced. It shares `data/memory.db` with `main.py`. The latest chat
-is kept in the browser, so a refresh does not lose it, even while an answer is loading; "New conversation" clears it.
-If the server stops during an answer, that answer is lost and the page asks you to send the message again.
-
 On Windows, run `demo.sh` from Git Bash. What you tell the agent is stored unencrypted in `data/`, `state/` and
-`traces/`, and is sent to NVIDIA and Google. The live page also keeps its latest chat unencrypted in your browser.
+`traces/` (and, for accounts, in the Supabase bucket), and is sent to NVIDIA and Google. The live page also keeps its
+latest chat unencrypted in your browser.
+
+## Live page and hosting
+
+The live page shows each message as it is handled: which memories were looked up and how each score was reached, what
+was sent to the model, and which facts were saved or replaced. "New conversation" starts a new session: the old messages
+leave the context window, while memories keep being recalled. If the server stops during an answer, that answer is lost
+and the page asks you to send the message again.
+
+Everyone brings their own NVIDIA and Gemini keys on the Config tab. They stay in the browser and go with each message.
+Each person gets their own memory, conversations and traces:
+
+- **Account** (Supabase email login): kept on the server. After every message, the account's memory and conversations
+  are copied to a private Supabase Storage bucket and brought back after a restart, so they survive hosts that wipe the
+  disk. Logging in from another browser loads the last conversation.
+- **Demo** (no account): kept for up to 24 hours, never copied. If the server loses it, the page clears the chat.
+- Without Supabase settings (a plain local `python -m live.server`) there is no login, and every browser is a demo.
+
+Server settings are environment variables; the Supabase ones can also go in `.env`:
+
+| Setting | What it does |
+|---|---|
+| `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Turn on accounts. Without them, only demo mode |
+| `SUPABASE_SERVICE_KEY` | Secret key, server only. Copies accounts to the Storage bucket `memory` (create it, private) |
+| `LIVE_HOSTS` | Public hostname(s), comma-separated, e.g. `your-app.onrender.com`. Setting it listens on all interfaces |
+| `PORT` | Port to listen on (default 8765) |
+| `OPENBLAS_NUM_THREADS=1` | Keeps numpy within small hosts' memory |
+
+Hosting on Render's free plan: a Python web service with build command `pip install -r requirements.txt` and start
+command `python -m live.server`, plus the settings above. In Supabase, set Authentication → URL Configuration → Site URL
+to the Render address. The free plan sleeps after about 15 idle minutes, and the first request after that takes up to a
+minute. `.github/workflows/deploy.yml` deploys every push to `main` through a Render deploy hook (secret
+`RENDER_DEPLOY_HOOK`; turn Render's Auto-Deploy off) and lists it under the repo's Deployments.
 
 ## Limitations and next steps
 
@@ -231,7 +259,9 @@ On Windows, run `demo.sh` from Git Bash. What you tell the agent is stored unenc
   4,000 limit can mean about 4,800 real tokens.
 - A message or file longer than the room left in 4,000 tokens is cut: the model sees only its start.
 - A long message is sent twice, once to answer it and once to extract memories from it.
-- The live page keeps one chat per browser: with two tabs open, the last one to save wins.
+- The live page keeps one chat per browser: with two tabs open, the last one to save wins. A chat loaded from an
+  account shows messages and answers, not the details of how each was handled.
+- Accounts are copied to Storage as one zip per message; once an account's memory reaches several MB, upload only what changed.
 - Two hosted providers with free-tier limits. Calls wait out a rate limit, so the demo can take a few minutes; if it
   still prints `429`, run it again later. Google's free tier also allowed 1,000 embedding requests a day in December
   2026; once they are used up, the agent answers without memory and saves nothing until the quota resets.
