@@ -118,24 +118,26 @@ linked facts. Reproduce with `python -m eval.run --judge`.
 
 | config | current_state | historical | multi_hop | multi_hop_hard | temporal_window | overall | judge overall | mean tokens_in | p50 latency |
 |---|---|---|---|---|---|---|---|---|---|
-| `last_n_turns` | 100% | 20% | 40% | 20% | 40% | 40% | 33% | 1269 | 1.2 s |
-| `vector_only` | 80% | 100% | 80% | 20% | 100% | 67% | 63% | 2561 | 3.0 s |
-| `hybrid_no_graph` | 100% | 40% | 60% | 10% | 100% | 53% | 50% | 2633 | 3.4 s |
-| `full` | 100% | 60% | 60% | 40% | 100% | 67% | 60% | 2919 | 2.8 s |
-| `full_no_supersession` | 100% | 40% | 80% | 20% | 100% | 60% | 57% | 2484 | 2.8 s |
-| `full_no_connected` | 100% | 40% | 80% | 30% | 80% | 60% | 53% | 2923 | 3.7 s |
+| `last_n_turns` | 100% | 20% | 40% | 20% | 60% | 43% | 37% | 1401 | 1.2 s |
+| `vector_only` | 100% | 100% | 100% | 20% | 100% | 73% | 70% | 2110 | 2.7 s |
+| `hybrid_no_graph` | 100% | 80% | 80% | 40% | 100% | 73% | 70% | 2331 | 3.3 s |
+| `full` | 100% | 100% | 100% | 50% | 100% | 83% | 83% | 3639 | 2.8 s |
+| `full_no_supersession` | 100% | 100% | 80% | 20% | 100% | 70% | 70% | 2972 | 3.3 s |
+| `full_no_connected` | 100% | 80% | 100% | 20% | 100% | 70% | 67% | 2985 | 2.8 s |
 
-- Memory helps: 60–67% against 40% for a baseline that only sees the last session.
-- **Connected facts help on the hard questions:** `full` gets 40% there against 30% without them (`full_no_connected`),
-  and 20% for `vector_only`. That gap is one answer, so treat it as a hint.
-- **`full` still does not beat `vector_only` overall** (67% each; 60% against 63% judged).
-- Most hard misses trace to extraction, not recall: a wrong date or link was stored, so no ranking can recover it.
+- Memory helps: 70–83% against 43% for a baseline that only sees the last session.
+- **`full` is best overall:** 83% (83% judged) against 73% (70%) for `vector_only`. Leaving `User` out of the graph
+  signal fixed its historical misses: `User` is linked to almost every memory, so as a graph seed it boosted unrelated ones.
+- **Connected facts help on the hard questions:** 50% with them, 20% without (`full_no_connected`) and 20% for
+  `vector_only`.
+- Remaining hard misses trace to extraction (a wrong date or link was stored) or to a question word that does not
+  match the stored link ("employer" against `WORKS_FOR`).
 - One run of 30 questions: one answer is about 3 points overall, 20 within a 5-question category and 10 within
-  `multi_hop_hard`. Most gaps between configs are one or two answers.
+  `multi_hop_hard`. Every user was ingested again for this run, so part of each gap is extraction noise.
 - Latency leaves out waits for pacing and rate-limit retries.
 
 Failures are listed in [eval/results.md](eval/results.md). The questions were written before the runs and never changed.
-On the original 20 questions, `full` scored 90%, then 85%, then 80% (this run) across three runs with changing extraction.
+On the original 20 questions, `full` scored 90%, 85%, 80%, then 100% (this run) across four runs.
 
 ## Sample trace
 

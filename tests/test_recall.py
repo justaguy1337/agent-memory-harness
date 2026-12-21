@@ -74,6 +74,16 @@ def test_graph_reaches_facts_about_a_linked_entity():
     assert "graph" in signals["Event streaming there runs on Kafka"]
 
 
+def test_a_memory_linked_only_to_user_gets_no_graph_boost():
+    add("User lives in Pune", ("User", "LIVES_IN", "Pune"))
+    add("User has a cat", ("User", "HAS", "cat"))
+    for i in range(5):  # closer in meaning, so the cat is not among the top semantic hits that seed the graph
+        add(f"Home note {i}")
+    signals = {r.memory["content"]: r.signals for r in real_recall("Where do I live?", NOW)}
+    assert "graph" in signals["User lives in Pune"]  # through Pune
+    assert "graph" not in signals.get("User has a cat", {})  # User is linked to everything, so it says nothing
+
+
 def test_temporal_finds_the_window():
     add("User visited Goa", type="episode", event="2025-03-10")
     add("User visited Delhi", type="episode", event="2025-04-10")
