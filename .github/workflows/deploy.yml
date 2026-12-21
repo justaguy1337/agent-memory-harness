@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     environment:
       name: production
-      url: ${{ vars.RENDER_URL }}
+      url: https://agent-memory-harness.onrender.com
     steps:
       - name: Ask Render to deploy this commit
         env:
