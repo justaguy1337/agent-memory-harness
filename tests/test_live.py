@@ -326,3 +326,14 @@ def test_server_settings_are_read_during_a_turn_too(monkeypatch):
         assert KEYS.get() == {"NVIDIA_API_KEY": "theirs", "GEMINI_API_KEY": "theirs"}  # put back afterwards
     finally:
         KEYS.reset(turn)
+
+
+def test_the_last_chat_can_be_loaded_in_another_browser(url, monkeypatch):
+    assert json.loads(request(f"{url}/chat")[1]) == {"session": None, "turns": []}
+    monkeypatch.setattr(llm, "chat", FakeLLM(say("Hi Lena"), say("Oslo")))
+    session, _ = send(url, "I'm Lena")
+    send(url, "Where do I live?", session)
+    assert json.loads(request(f"{url}/chat")[1]) == {
+        "session": session,
+        "turns": [{"text": "I'm Lena", "answer": "Hi Lena"}, {"text": "Where do I live?", "answer": "Oslo"}],
+    }

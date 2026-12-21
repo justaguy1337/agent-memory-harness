@@ -68,7 +68,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send((Path(__file__).parent / name).read_bytes(), f"{mime}; charset=utf-8")
         if url.path == "/config":
             return self._json({"supabase_url": _setting("SUPABASE_URL"), "supabase_key": _setting("SUPABASE_ANON_KEY")})
-        if url.path not in ("/memories", "/turn", "/session"):
+        if url.path not in ("/memories", "/turn", "/session", "/chat"):
             return self._json({"error": "not found"}, 404)
         if not (root := self._root()):
             return self._json({"error": "Log in, or start a demo, on the Config tab."}, 401)
@@ -77,6 +77,8 @@ class Handler(BaseHTTPRequestHandler):
         ROOT.set(root)  # each request runs in its own thread, so this ends with it
         if url.path == "/memories":
             self._json(_memories())
+        elif url.path == "/chat":
+            self._json(_last_chat())
         elif url.path == "/session" and SESSION.fullmatch(query.get("session", "")):
             self._json({"exists": loop._path(query["session"]).exists()})  # False: the page clears its old chat
         elif (root, query.get("session")) in _started and query.get("from", "").isdecimal():
@@ -171,6 +173,22 @@ def _work(text: str, root: Path, keys: dict[str, str], session: str, now: dateti
             _save_copy(root)  # even after a failed turn: it may have saved memories first
         finally:
             _locks[root].release()
+
+
+def _last_chat() -> dict[str, Any]:
+    """The newest conversation's messages and answers, for a browser that has none (another device, after a login).
+    The page's details for each message stay in the browser that sent it."""
+    states = sorted((ROOT.get() / "state").glob("*.json"), key=lambda path: path.stat().st_mtime)
+    if not states:
+        return {"session": None, "turns": []}
+    state = loop.State.model_validate_json(states[-1].read_text(encoding="utf-8"))
+    turns: list[dict[str, Any]] = []
+    for message in [*state.archive, *state.messages]:  # archive: older messages folded into the summary
+        if message["role"] == "user":
+            turns.append({"text": message["content"], "answer": None})
+        elif message["role"] == "assistant" and turns and message.get("content") and not message.get("tool_calls"):
+            turns[-1]["answer"] = message["content"]  # the last reply before the next message is the answer
+    return {"session": state.session_id, "turns": turns}
 
 
 def _synced(root: Path) -> bool:

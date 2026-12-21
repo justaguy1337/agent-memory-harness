@@ -66,13 +66,16 @@ async function api(path, options = {}) {
   try {
     response = await fetch(path, options);
   } catch {
-    throw new Error("The server isn't answering. Check that python -m live.server is still running.");
+    throw new Error("The server isn't answering. Check your connection, then try again.");
   }
-  const body = await response.json();
+  // the host answers with its own HTML page while the server starts or restarts
+  const body = await response.json().catch(() => null);
+  if (!body) throw new Error("The server is starting up. Wait a minute, then try again.", { cause: response.status });
   if (!response.ok) throw new Error(body.error, { cause: response.status });
   return body;
 }
 
+const RESTORED = "Loaded from your account. The details of this message are only in the browser that sent it.";
 const RESET = "This chat was no longer on the server (a demo resets when the server restarts, or after 24 hours), "
   + "so it was cleared and your message starts a new conversation.";
 
@@ -291,7 +294,7 @@ function pagesView() {
           part.style.cssText = `height:${Math.max(2, (68 * n) / largest)}px;background:var(--${tier})`;
           sheet.append(part);
         }
-        const size = tiers ? total(tiers).toLocaleString("en") : "…";
+        const size = tiers ? total(tiers).toLocaleString("en") : turns[i].restored ? "–" : "…";
         const page = el("button", { type: "button", className: "page", title: `Message ${i + 1}` }, sheet, size);
         page.ariaLabel = `Message ${i + 1}, ${size} tokens`;
         page.ariaPressed = String(i === selected);
@@ -313,6 +316,7 @@ function outdatedBadge(memory) {
 }
 
 function recallView(turn, span) {
+  if (turn?.restored) return note(RESTORED);
   if (!turn) return note("Your message is compared with everything stored. The best matches appear here.");
   if (!span) return note("Comparing your message with everything stored.");
   if (span.error) return failed(span, "The lookup failed, so the agent answered without memories.");
@@ -419,9 +423,9 @@ function bubble(message, isNew) {
 /** The text that was sent, in plain words: what each part is, and its contents without the model's formatting. */
 function sheetView(turn, isNew) {
   const sheet = el("div", { className: "sheet" });
-  if (!turn) {
+  if (!turn || turn.restored) {
     sheet.classList.add("blank");
-    sheet.append(el("p", { className: "note" }, "The page is blank until you send something."));
+    sheet.append(el("p", { className: "note" }, turn ? RESTORED : "The page is blank until you send something."));
     return sheet;
   }
   if (!turn.sheet) {
@@ -516,6 +520,7 @@ function drawLinks(isNew) {
 }
 
 function savedView(turn, span) {
+  if (turn?.restored) return note(RESTORED);
   if (!turn) return note("Lasting facts are pulled out of your message and stored. Nothing is ever deleted: a changed fact is marked outdated.");
   if (!span) return turn.running ? dots() : note("Nothing was saved.");
   if (span.error) return failed(span, "Saving failed, so nothing from this message was stored.");
@@ -763,8 +768,22 @@ await setUpLogin().catch((error) => configProblem(error.message));
 showAccount();
 accountProblem(linkProblem);
 if (linkProblem || !localStorage.getItem("nvidia-key") || !localStorage.getItem("gemini-key")) $("config").showModal();
+/** This browser never had a chat for this account (another device, or site data cleared): shows the last one the
+ * server keeps. Messages and answers only; each message's details stayed in the browser that sent it. */
+async function fromAccount() {
+  const last = account && (await api("/chat").catch(() => null));
+  if (!last?.turns.length || turns.length) return;
+  session = last.session;
+  turns = last.turns.map((t) => ({ ...t, spans: [], error: null, running: false, restored: true, sheet: null, budget: 0, max: 0 }));
+  selected = turns.length - 1;
+  save();
+  render();
+  $("log").scrollTop = $("log").scrollHeight;
+}
+
 saved().then(async (chat) => {
-  if (!chat?.turns.length || turns.length) return;
+  if (!chat) return fromAccount(); // an empty chat saved here means "New conversation": keep it empty
+  if (!chat.turns.length || turns.length) return;
   // the server may have lost this chat while the page was closed; if we can't tell, keep it
   const { exists } = chat.session ? await api(`/session?session=${chat.session}`).catch(() => ({ exists: true })) : { exists: true };
   if (!exists) {
