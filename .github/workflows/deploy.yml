@@ -1,14 +1,14 @@
-# Deploys the live page to Render on every push to `feature`, and records it under the repo's Deployments.
+# Deploys the live page to Render on every push to `main` (the branch Render deploys), and records it under the repo's Deployments.
 # Needs, in GitHub → Settings → Secrets and variables → Actions:
 #   secret   RENDER_DEPLOY_HOOK  Render → your service → Settings → Deploy Hook
-#   variable RENDER_URL          e.g. https://agent-memory-harness.onrender.com (the link GitHub shows)
+#   variable RENDER_URL          https://agent-memory-harness.onrender.com (the link GitHub shows)
 # Turn Render's Auto-Deploy off, or every push deploys twice.
 # "Success" here means Render accepted the deploy, not that its build finished: see Render's dashboard for that.
 name: Deploy
 
 on:
   push:
-    branches: [feature]
+    branches: [main]
   workflow_dispatch: # a "Run workflow" button on the Actions tab
 
 concurrency: production # one deploy at a time; a newer push waits for the one in progress
