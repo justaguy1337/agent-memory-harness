@@ -290,3 +290,15 @@ def test_demos_are_not_copied_to_storage(url, monkeypatch, storage):
     monkeypatch.setattr(llm, "chat", FakeLLM(say("ok")))
     send(url, "hi")
     assert storage.calls == []
+
+
+def test_a_chat_the_server_lost_is_reported_not_continued(url, monkeypatch):
+    monkeypatch.setattr(llm, "chat", FakeLLM(say("ok"), say("fresh")))
+    session, _ = send(url, "hi")
+    assert json.loads(request(f"{url}/session?session={session}")[1]) == {"exists": True}
+
+    shutil.rmtree(server.DATA / "demo" / DEMO)  # a restart on Render, or the demo's 24 h are up
+    assert json.loads(request(f"{url}/session?session={session}")[1]) == {"exists": False}
+    status, body = request(f"{url}/message", {"text": "and again", "session": session})
+    assert (status, json.loads(body)["reset"]) == (410, True)
+    assert send(url, "and again")[1]["answer"] == "fresh"  # what the page does next: a new conversation

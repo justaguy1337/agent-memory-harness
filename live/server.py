@@ -68,7 +68,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._send((Path(__file__).parent / name).read_bytes(), f"{mime}; charset=utf-8")
         if url.path == "/config":
             return self._json({"supabase_url": _setting("SUPABASE_URL"), "supabase_key": _setting("SUPABASE_ANON_KEY")})
-        if url.path not in ("/memories", "/turn"):
+        if url.path not in ("/memories", "/turn", "/session"):
             return self._json({"error": "not found"}, 404)
         if not (root := self._root()):
             return self._json({"error": "Log in, or start a demo, on the Config tab."}, 401)
@@ -77,6 +77,8 @@ class Handler(BaseHTTPRequestHandler):
         ROOT.set(root)  # each request runs in its own thread, so this ends with it
         if url.path == "/memories":
             self._json(_memories())
+        elif url.path == "/session" and SESSION.fullmatch(query.get("session", "")):
+            self._json({"exists": loop._path(query["session"]).exists()})  # False: the page clears its old chat
         elif (root, query.get("session")) in _started and query.get("from", "").isdecimal():
             self._json(_turn(root, query["session"], int(query["from"])))
         else:
@@ -96,6 +98,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             text, session = body["text"].strip(), body.get("session") or f"live-{datetime.now():%Y%m%d-%H%M%S-%f}"
             valid = bool(text) and SESSION.fullmatch(session)
+            continuing = bool(body.get("session"))
         except (ValueError, KeyError, TypeError, AttributeError):
             valid = False
         if self.path != "/message" or not valid:
@@ -107,10 +110,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "Add your NVIDIA and Gemini API keys on the Config tab."}, 400)
         if not _restore(root):
             return self._json({"error": "Couldn't load your memory right now. Try again in a moment."}, 503)
+        ROOT.set(root)
+        if continuing and not loop._path(session).exists():
+            # the disk was wiped (a demo after a restart or after 24 h): answering would look like a continuation
+            return self._json({"error": "This chat is no longer on the server.", "reset": True}, 410)
         busy = _locks.setdefault(root, threading.Lock())
         if not busy.acquire(blocking=False):
             return self._json({"error": "Still working on the previous message. Try again in a moment."}, 409)
-        ROOT.set(root)
         first = len(_spans(session))
         _started[root, session] = datetime.now(timezone.utc)
         _crashed.pop((root, session), None)
