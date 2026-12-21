@@ -39,6 +39,12 @@ def facts():
     return call("save_memories", memories=[OSLO]), call("save_memories", memories=[])
 
 
+def test_only_full_no_connected_drops_just_the_connected_facts():
+    assert evaluation.CONFIGS["full_no_connected"] == recall.ALL - {"connected"}
+    assert "connected" in evaluation.CONFIGS["full"]
+    assert "connected" not in evaluation.CONFIGS["hybrid_no_graph"] | evaluation.CONFIGS["full_no_supersession"]
+
+
 def test_scoring_matches_any_keyword_ignoring_case():
     assert evaluation.is_correct("You live in OSLO.", ["bergen", "oslo"])
     assert not evaluation.is_correct("I don't know", ["oslo"])
@@ -151,7 +157,7 @@ def test_interrupted_ingestion_continues_at_the_failed_message(fake):
 
 
 def test_report(fake):
-    fake(*facts(), *[say("Oslo")] * (len(evaluation.CONFIGS) - 2), say("no idea"), say("Oslo"))
+    fake(*facts(), *[say("no idea" if config == "full" else "Oslo") for config in evaluation.CONFIGS])
     records = evaluation.evaluate(USERS, [QUESTION])
     text = evaluation.report(records, [QUESTION])
     rows = {line.split("|")[1].strip(): line for line in text.splitlines() if line.startswith("| `")}
@@ -164,7 +170,7 @@ def test_real_data_is_well_formed():
     root = Path(evaluation.__file__).parent / "data"
     users = {p.stem: json.loads(p.read_text(encoding="utf-8")) for p in (root / "users").glob("*.json")}
     questions = json.loads((root / "questions.json").read_text(encoding="utf-8"))
-    assert len(users) == 4 and len(questions) == 20
+    assert len(users) == 6 and len(questions) == 30
     for q in questions:
         assert q["ask_at"] > users[q["user"]]["sessions"][-1]["now"]
         assert not evaluation.is_correct(q["question"], q["gold_keywords"])

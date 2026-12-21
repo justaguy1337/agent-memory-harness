@@ -122,6 +122,70 @@ def test_other_relations_do_not_supersede(conn):
     assert superseded_by(conn, tea) is None
 
 
+def test_main_tools_only_replace_the_same_kind(conn):
+    vim = add_edge(conn, "USES_PRIMARY_EDITOR", "Vim")
+    go = add_edge(conn, "USES_PRIMARY_LANGUAGE", "Go")
+    assert superseded_by(conn, vim) is superseded_by(conn, go) is None
+    zed = add_edge(conn, "USES_PRIMARY_EDITOR", "Zed")
+    assert superseded_by(conn, vim) == zed
+    assert superseded_by(conn, go) is None
+
+
+def test_extraction_sees_the_current_main_tools(fake):
+    def uses(tool):
+        return save(memory(f"User mainly uses {tool}", triples=[("User", "USES_PRIMARY_EDITOR", tool)]))
+
+    llm_calls = fake(uses("Vim"), uses("Zed"), uses("Zed"))
+    for _ in range(3):
+        real_ingest(user("x"), NOW)
+    first, second, third = (messages[1]["content"] for messages in llm_calls.seen)
+    assert "USES_PRIMARY" not in first
+    assert "(User, USES_PRIMARY_EDITOR, Vim)" in second
+    assert "(User, USES_PRIMARY_EDITOR, Zed)" in third and "Vim" not in third
+
+
+def test_extraction_sees_the_relation_names_in_use(fake):
+    def link(dst):
+        return save(memory(f"Acme buys from {dst}", triples=[("Acme", "BUYS_FROM", dst)]))
+
+    llm_calls = fake(link("Hopveld"), link("Verrima"))
+    real_ingest(user("x"), NOW)
+    real_ingest(user("x"), NOW)
+    first, second = (messages[1]["content"] for messages in llm_calls.seen)
+    assert "Relation names already used" not in first
+    assert "BUYS_FROM" in second
+
+
+def test_a_person_or_company_is_never_the_users_job(fake):
+    boss = memory("User's manager is Pieter", triples=[("User", "ROLE", "Pieter"), ("User", "MANAGER", "Pieter")])
+    job = memory("User is a data analyst at Kadeport", triples=[("User", "ROLE", "data analyst"), ("User", "WORKS_FOR", "Kadeport")])
+    fake(save(boss, job))
+    saved, dropped = extract.extract(user("x: my manager is Pieter, I am a data analyst at Kadeport"), NOW)
+    assert [[(t.relation, t.dst) for t in m.triples] for m in saved] == [
+        [("MANAGER", "Pieter")],
+        [("ROLE", "data analyst"), ("WORKS_FOR", "Kadeport")],
+    ]
+    assert dropped == ["triples: ROLE names Pieter, who has another link here, so it is not a job title"]
+
+
+def test_the_users_job_title_must_be_said(fake):
+    said = "My boss at Atelier Sombra is Duarte, I teach maths"
+    boss = memory("User's boss is Duarte", quote=said, triples=[("User", "MANAGER", "Duarte"), ("User", "ROLE", "employee")])
+    other = memory("User teaches maths", quote=said, triples=[("User", "ROLE", "maths teacher"), ("Duarte", "ROLE", "owner")])
+    fake(save(boss, other))
+    saved, dropped = extract.extract(user(said), NOW)
+    assert [[t.dst for t in m.triples] for m in saved] == [["Duarte"], ["maths teacher", "owner"]]  # one said word is enough
+    assert dropped == ["triples: ROLE employee is not in the conversation"]
+
+
+def test_relation_names_are_most_used_first(conn):
+    for dst in ("tea", "coffee"):
+        add_edge(conn, "LIKES", dst)
+    add_edge(conn, "LIVES_IN", "Pune")
+    assert store.relation_names(conn) == ["LIKES", "LIVES_IN"]
+    assert store.relation_names(conn, limit=1) == ["LIKES"]
+
+
 def test_repeating_a_fact_keeps_both_edges_active(conn):
     first, second = add_edge(conn, "LIVES_IN", "Pune"), add_edge(conn, "LIVES_IN", "pune")
     assert superseded_by(conn, first) is superseded_by(conn, second) is None
@@ -208,6 +272,20 @@ def test_memory_needs_words_the_user_wrote(fake, message, quote, kept):
     assert all(reason.startswith("quote:") for reason in dropped)
 
 
+def test_a_memory_repeated_word_for_word_is_kept_once(fake):  # seen live
+    docker = "User uses Docker at work"
+    fake(
+        save(
+            memory(docker, triples=[("User", "USES", "Docker")]),
+            memory("User likes tea"),
+            memory(docker, triples=[("User", "USES_PRIMARY_CONTAINERIZATION", "Docker")]),
+        )
+    )
+    memories, dropped = extract.extract(user("x"), NOW)
+    assert [(m.content, [t.relation for t in m.triples]) for m in memories] == [(docker, ["USES"]), ("User likes tea", [])]
+    assert dropped == ["content: repeats another memory"]
+
+
 def test_extraction_is_not_random_until_a_retry(monkeypatch):
     temperatures = []
     replies = iter([say("no call"), save()])
@@ -224,6 +302,17 @@ def test_bad_triple_is_dropped_but_its_memory_is_kept(fake):
     assert kept.content == "Helios runs on Prefect"
     assert [t.dst for t in kept.triples] == ["Python"]
     assert [d.split(":")[0] for d in dropped] == ["triples.0.current"]
+
+
+def test_triple_sent_as_a_bare_list_is_kept_unless_it_can_replace_a_fact(fake):  # seen live
+    item = memory("Table Nord gets its vegetables from Ferme Colline")
+    item["triples"] = [["Table Nord", "SOURCES_VEGETABLES_FROM", "Ferme Colline"], ["User", "LIVES_IN", "Delhi"]]
+    fake(save(item))
+    (kept,), dropped = extract.extract(user("x"), NOW)
+    assert [(t.src, t.relation, t.dst, t.current) for t in kept.triples] == [
+        ("Table Nord", "SOURCES_VEGETABLES_FROM", "Ferme Colline", True)
+    ]
+    assert [d.split(":")[0] for d in dropped] == ["triples.1"]
 
 
 def test_bad_triple_does_not_hide_a_credential(fake):

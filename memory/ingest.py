@@ -18,7 +18,11 @@ def ingest(turns: list[dict[str, Any]], now: datetime, *, session_id: str = "def
     saved: list[dict[str, Any]] = []
     error = None
     try:
-        memories, dropped = extract(turns, now, session_id=session_id, step=step)
+        with closing(store.connect()) as conn:
+            main_tools, relations = store.main_tools(conn), store.relation_names(conn)
+        memories, dropped = extract(
+            turns, now, main_tools=main_tools, relations=relations, session_id=session_id, step=step
+        )
         if memories:
             vectors = llm.embed([m.content for m in memories], session_id=session_id, step=step)
             recorded_at = iso_utc(now)

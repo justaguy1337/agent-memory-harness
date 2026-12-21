@@ -10,7 +10,7 @@ from harness.loop import State, run
 from memory import recall
 from tests.fakes import FakeLLM, call, say
 
-TIERS = ["system", "memories", "summary", "earlier", "recent"]
+TIERS = ["system", "memories", "facts", "summary", "earlier", "recent"]
 
 
 class SummarizingLLM(FakeLLM):
@@ -80,13 +80,28 @@ def test_150_turns_never_exceed_budget_and_keep_system(fake):
 def test_tiers_are_in_priority_order(fake):
     state = session(user("hello"), task="which harbour town")
     state.memories = [(1.0, "a memory")]
+    state.facts = ["User LIVES_IN Pune (2024-01 →)"]
     state.summary = "earlier events"
     state.archive = [user("the harbour town is Whitby")]
     messages, breakdown = assembler.build(state)
     assert list(breakdown) == TIERS
     assert all(breakdown.values())
-    for message, text in zip(messages, ["careful", "a memory", "earlier events", "Whitby", "hello"], strict=True):
+    for message, text in zip(messages, ["careful", "a memory", "Pune", "earlier events", "Whitby", "hello"], strict=True):
         assert text in message["content"]
+
+
+def test_facts_are_cut_by_whole_lines_to_their_budget(fake):
+    state = session(user("hi"))
+    state.facts = [f"Entity{i} RELATION Other{i} (2024-01 →)" for i in range(400)]
+    messages, breakdown = assembler.build(state)
+    assert 0 < breakdown["facts"] <= 400
+    sent = next(m["content"] for m in messages if "Entity0 " in m["content"])
+    assert sent.splitlines()[-1].endswith("(2024-01 →)")  # no partial line
+
+
+def test_no_facts_no_message(fake):
+    messages, breakdown = assembler.build(session(user("hi")))
+    assert breakdown["facts"] == 0
 
 
 def test_lowest_scored_memories_are_dropped_first(fake):
@@ -108,12 +123,12 @@ def test_upper_tiers_leave_room_for_recent_turns(fake, monkeypatch):
     assert messages[-1] == user("word " * 200)
 
 
-def test_current_turn_is_sent_whole_above_the_normal_size(fake):
-    steps = [m for i in range(4) for m in tool_step(f"r{i} " + "data " * 5000)]
-    state = session(user("old " * 100), say("sure").as_message(), user("word " * 5000), *steps)
+def test_oversized_current_turn_is_cut_to_the_budget(fake):
+    state = session(user("old " * 100), say("sure").as_message(), user("word " * 5000))
     messages, _ = assembler.build(state)
-    assert messages[-9:] == [user("word " * 5000), *steps]
-    assert fake.compactions == []  # the little that came before is kept too: folding it would save next to nothing
+    assert assembler.count(messages) <= 2000
+    assert messages[-1]["content"].startswith("word") and messages[-1]["content"].endswith("[truncated]")
+    assert state.messages[-1] == user("word " * 5000)  # the session keeps the original
 
 
 def test_large_turn_is_folded_once_the_next_one_starts(fake):
@@ -157,8 +172,7 @@ def test_nothing_is_added_without_a_real_match(fake, task):
     assert assembler.build(state)[1]["earlier"] == 0
 
 
-def test_oversized_tool_result_is_truncated_at_the_maximum(fake, monkeypatch):
-    monkeypatch.setitem(assembler.BUDGETS, "max", 2000)
+def test_oversized_tool_result_is_truncated_to_the_budget(fake):
     state = session(user("read it"), *tool_step("data " * 5000))
     messages, _ = assembler.build(state)
     assert assembler.count(messages) <= 2000
@@ -168,8 +182,7 @@ def test_oversized_tool_result_is_truncated_at_the_maximum(fake, monkeypatch):
     assert state.messages[-1]["content"]["result"] == "data " * 5000
 
 
-def test_long_single_turn_drops_old_steps_but_keeps_the_question(fake, monkeypatch):
-    monkeypatch.setitem(assembler.BUDGETS, "max", 2000)
+def test_long_single_turn_drops_old_steps_but_keeps_the_question(fake):
     steps = [m for i in range(10) for m in tool_step(f"r{i} " + "data " * 200)]
     state = session(user("the question"), *steps)
     messages, _ = assembler.build(state)

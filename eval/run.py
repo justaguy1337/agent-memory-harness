@@ -31,11 +31,12 @@ RECENT_TURNS = 15  # for last_n_turns: exactly one session
 CONFIGS: dict[str, Set[str]] = {
     "last_n_turns": frozenset(),
     "vector_only": frozenset({"semantic"}),
-    "hybrid_no_graph": ALL - {"graph"},
+    "hybrid_no_graph": ALL - {"graph", "connected"},
     "full": ALL,
-    "full_no_supersession": ALL - {"supersession"},
+    "full_no_supersession": ALL - {"supersession", "connected"},
+    "full_no_connected": ALL - {"connected"},
 }
-CATEGORIES = ("current_state", "historical", "multi_hop", "temporal_window")
+CATEGORIES = ("current_state", "historical", "multi_hop", "multi_hop_hard", "temporal_window")
 JUDGE_PROMPT = (
     "You grade answers. Reply YES if the answer gives the correct fact as its conclusion, NO if it is wrong, says it "
     "does not know, or leaves open which of several facts is right. Extra correct detail is fine. Reply YES or NO only."

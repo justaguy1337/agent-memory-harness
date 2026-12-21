@@ -199,6 +199,25 @@ def test_memories_reach_the_model_once_per_task(fake, monkeypatch, capsys):
     assert any("semantic#" in line and "User lives in Bangalore" in line for line in out.splitlines())
 
 
+def test_connected_facts_reach_the_model_unless_switched_off(fake):
+    two_homes()
+    llm_calls = fake(say("Bangalore"), say("Bangalore"))
+    run("Where do I live?", "a", now=NOW)
+    run("Where do I live?", "b", now=NOW, use=recall.ALL - {"connected"})
+    with_facts, without = (str(messages) for messages in llm_calls.seen)
+    assert "User LIVES_IN Pune (2025-05 → 2025-05)" in with_facts
+    assert "LIVES_IN" not in without
+
+
+def test_connected_facts_failure_does_not_break_the_turn(fake, monkeypatch):
+    two_homes()
+    fake(say("fine"))
+    monkeypatch.setattr(recall, "connected", lambda *a, **k: 1 / 0)
+    state = run("Where do I live?", "s", now=NOW)
+    assert (state.answer, state.facts) == ("fine", [])
+    assert state.memories
+
+
 def test_outdated_label_follows_the_supersession_flag():
     two_homes()
     for use, expected in ((recall.ALL, True), (recall.ALL - {"supersession"}, False)):
@@ -239,3 +258,91 @@ def test_new_task_recalls_again_and_passes_now_to_ingest(fake, monkeypatch):
 
 def test_state_without_memories_still_builds():
     assembler.build(State(session_id="s", task="x", messages=[{"role": "user", "content": "x"}]))
+
+
+def facts(query: str) -> list[str]:
+    return recall.connected(query, real_recall(query, NOW))
+
+
+def test_connected_facts_follow_two_steps_but_not_three():
+    add("User works at Acme", ("User", "WORKS_FOR", "Acme"), event="2024-04-01")
+    add("Acme buys from Hopveld", ("Acme", "BUYS_FROM", "Hopveld"), event="2024-05-01")
+    add("Hopveld is in Ghent", ("Hopveld", "LOCATED_IN", "Ghent"), event="2024-06-01")
+    lines = recall.connected("who supplies my company?", [])  # no memories, so User is the only seed
+    assert "User WORKS_FOR Acme (2024-04 →)" in lines
+    assert "Acme BUYS_FROM Hopveld (2024-05 →)" in lines
+    assert not any("Ghent" in line for line in lines)
+
+
+def test_question_entities_come_first_and_superseded_facts_show_their_end():
+    add("User lives in Pune", ("User", "LIVES_IN", "Pune"), event="2024-01-01")
+    add("User lives in Bangalore", ("User", "LIVES_IN", "Bangalore"), event="2024-09-01")
+    add("Globex is in Bangalore", ("Globex", "LOCATED_IN", "Bangalore"), event="2024-02-01")
+    lines = facts("what about Globex?")
+    assert lines[0] == "Globex LOCATED_IN Bangalore (2024-02 →)"
+    assert "User LIVES_IN Pune (2024-01 → 2024-09)" in lines
+
+
+def test_replacement_dated_before_the_fact_shows_ended():
+    add("User lives in Delhi", ("User", "LIVES_IN", "Delhi"), event="2025-05-01")
+    add("User lives in Pune", ("User", "LIVES_IN", "Pune"), event="2024-01-01")
+    assert "User LIVES_IN Delhi (2025-05 → ended)" in facts("where do I live?")
+
+
+def test_no_links_no_facts():
+    add("User likes tea")
+    assert facts("what do I like?") == []
+    assert recall.connected("anything", []) == []
+
+
+def test_forgotten_facts_are_not_connected():
+    memory_id = add("User works at Acme", ("User", "WORKS_FOR", "Acme"))
+    with closing(store.connect()) as conn, conn:
+        store.forget(conn, memory_id, "2025-05-02T00:00:00+00:00")
+    assert facts("where do I work?") == []
+
+
+def test_forgotten_replacement_does_not_end_the_fact():
+    add("User lives in Pune", ("User", "LIVES_IN", "Pune"), event="2024-01-01", recorded="2024-01-01")
+    moved = add("User lives in Bangalore", ("User", "LIVES_IN", "Bangalore"), event="2024-09-01", recorded="2024-09-01")
+    with closing(store.connect()) as conn, conn:
+        store.forget(conn, moved, "2025-05-02T00:00:00+00:00")
+    assert recall.connected("where do I live?", []) == ["User LIVES_IN Pune (2024-01 →)"]
+
+
+def test_connected_facts_are_capped_so_the_tier_stays_fast():
+    for i in range(150):
+        add(f"User knows P{i}", ("User", "KNOWS", f"P{i}"))
+    assert len(recall.connected("who do I know?", [])) == recall.MAX_FACTS
+
+
+@pytest.mark.parametrize("query", ['"', "*", "OR", "a - b", "NEAR("])
+def test_connected_search_syntax_is_harmless(query):
+    add("User works at Acme", ("User", "WORKS_FOR", "Acme"))
+    recall.connected(query, [])
+
+
+def test_hub_with_many_links_puts_second_step_last():
+    add("User works at Acme", ("User", "WORKS_FOR", "Acme"))
+    for i in range(60):  # under MAX_FACTS, so both steps show
+        add(f"User knows P{i}", ("User", "KNOWS", f"P{i}"), (f"P{i}", "LIVES_IN", f"C{i}"))
+    lines = recall.connected("where do I work?", [])  # User is the only seed
+    first_step = [i for i, line in enumerate(lines) if line.startswith("User ")]
+    second_step = [i for i, line in enumerate(lines) if not line.startswith("User ")]
+    assert max(first_step) < min(second_step)
+
+
+def test_a_link_the_question_names_comes_first_with_the_facts_beyond_it():
+    for i in range(60):
+        add(f"User knows P{i}", ("User", "KNOWS", f"P{i}"), (f"P{i}", "LIVES_IN", f"C{i}"))
+    add("User's best friend is Clara", ("User", "BEST_FRIEND", "Clara"), event="2023-06-01")
+    add("Clara runs Forno Clara", ("Clara", "WORKS_FOR", "Forno Clara"), event="2024-02-01")
+    lines = recall.connected("What's the name of the business my best friend runs?", [])
+    assert lines[:2] == ["User BEST_FRIEND Clara (2023-06 →)", "Clara WORKS_FOR Forno Clara (2024-02 →)"]
+
+
+def test_connected_facts_are_traced():
+    add("User works at Acme", ("User", "WORKS_FOR", "Acme"))
+    lines = recall.connected("where do I work?", [], session_id="s")
+    (span,) = [json.loads(line) for line in Path("traces/s.jsonl").read_text().splitlines()]
+    assert (span["span"], span["status"], span["data"]) == ("connected", "ok", {"seeds": 1, "facts": lines})

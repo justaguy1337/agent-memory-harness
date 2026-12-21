@@ -67,9 +67,10 @@ def test_page_follows_a_fact_that_changes(url, monkeypatch):
     assert saved["triples"][0]["replaced"] == ["Pune"]
     # the page splits `sent` by the tiers in the context span: one message per tier, then the recent ones
     tiers = [tier for tier, tokens in second["spans"]["context"]["data"].items() if tokens]
-    assert tiers == ["system", "memories", "recent"]
+    assert tiers == ["system", "memories", "facts", "recent"]
     assert "User lives in Pune" in second["sent"][1]["content"]
-    assert [m["content"] for m in second["sent"][2:]] == ["I live in Pune", "ok", "I live in Goa"]
+    assert "User LIVES_IN Pune" in second["sent"][2]["content"]
+    assert [m["content"] for m in second["sent"][3:]] == ["I live in Pune", "ok", "I live in Goa"]
     memories = json.loads(request(f"{url}/memories")[1])
     assert [(m["content"], m["outdated"], m["hits"]) for m in memories] == [
         ("User lives in Goa", False, 0),
