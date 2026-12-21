@@ -25,6 +25,9 @@ USER = "12345678-1234-1234-1234-123456789abc"
 SYNCED = {"SUPABASE_URL": "https://x.supabase.co", "SUPABASE_SERVICE_KEY": "secret"}
 
 
+REAL_SETTING = server._setting  # kept before no_supabase replaces it
+
+
 @pytest.fixture(autouse=True)
 def no_supabase(monkeypatch):
     """The server reads Supabase settings from the real .env; tests choose their own."""
@@ -311,3 +314,15 @@ def test_a_missing_bucket_is_not_taken_for_a_new_account(url, storage, monkeypat
     status, _ = request(f"{url}/memories", Authorization="Bearer good")
     assert status == 503
     assert not (server.DATA / "users" / USER).exists()
+
+
+def test_server_settings_are_read_during_a_turn_too(monkeypatch):
+    """A turn sets KEYS to the person's own API keys. The upload after it still needs the server's settings:
+    reading them through KEYS found nothing, so on Render accounts were never copied to Storage."""
+    monkeypatch.setenv("SUPABASE_SERVICE_KEY", "secret")
+    turn = KEYS.set({"NVIDIA_API_KEY": "theirs", "GEMINI_API_KEY": "theirs"})
+    try:
+        assert REAL_SETTING("SUPABASE_SERVICE_KEY") == "secret"
+        assert KEYS.get() == {"NVIDIA_API_KEY": "theirs", "GEMINI_API_KEY": "theirs"}  # put back afterwards
+    finally:
+        KEYS.reset(turn)

@@ -259,11 +259,15 @@ def _account(token: str) -> str | None:
 
 
 def _setting(name: str) -> str | None:
-    """From the environment or .env; None if it isn't set."""
+    """From the environment or .env; None if it isn't set. Never from a user's keys: during a turn KEYS holds
+    those, and reading a server setting there found nothing, which quietly turned uploads to Storage off."""
+    outside = KEYS.set(None)
     try:
         return llm._api_key(name)
     except RuntimeError:
         return None
+    finally:
+        KEYS.reset(outside)
 
 
 def _expire_demos() -> None:
