@@ -21,6 +21,8 @@ let session = null;
 let turns = []; // {text, spans, answer, error, running, budget, sheet}
 let selected = -1;
 let memories = [];
+let auth = null; // the Supabase client, if this server has login set up
+let account = null; // the logged-in user, or null in demo mode
 
 /** Text always goes in as text nodes, never as HTML. */
 function el(tag, props = {}, ...children) {
@@ -46,8 +48,20 @@ const plural = (n, one, many = one + "s") => `${n.toLocaleString("en")} ${n === 
 const find = (turn, name) => turn?.spans.findLast((span) => span.span === name);
 const total = (tiers) => Object.values(tiers).reduce((sum, n) => sum + n, 0);
 
-async function api(path, options) {
+/** Who is asking: the login token, or this browser's demo id. Supabase refreshes the token when it expires. */
+async function identity() {
+  const token = (await auth?.auth.getSession())?.data.session?.access_token;
+  if (token) return { Authorization: `Bearer ${token}` };
+  let demo = localStorage.getItem("demo-id");
+  if (!demo) localStorage.setItem("demo-id", (demo = crypto.randomUUID().replaceAll("-", "")));
+  return { "X-Demo-Id": demo };
+}
+
+const keys = () => ({ "X-Nvidia-Key": localStorage.getItem("nvidia-key") ?? "", "X-Gemini-Key": localStorage.getItem("gemini-key") ?? "" });
+
+async function api(path, options = {}) {
   let response;
+  options.headers = { ...options.headers, ...(await identity()) };
   try {
     response = await fetch(path, options);
   } catch {
@@ -65,7 +79,7 @@ async function send(text) {
   try {
     const started = await api("/message", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", ...keys() }, // keys go with messages only
       body: JSON.stringify({ text, session }),
     });
     session = started.session;
@@ -123,14 +137,14 @@ const storage = new Promise((resolve) => {
 /** Keeps the chat in this browser. localStorage would be too small for long messages. */
 async function save() {
   const db = await storage;
-  db?.transaction("chat", "readwrite").objectStore("chat").put({ session, turns }, "latest");
+  db?.transaction("chat", "readwrite").objectStore("chat").put({ session, turns }, chatKey());
 }
 
 async function saved() {
   const db = await storage;
   if (!db) return null;
   return new Promise((resolve) => {
-    const request = db.transaction("chat").objectStore("chat").get("latest");
+    const request = db.transaction("chat").objectStore("chat").get(chatKey());
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => resolve(null);
   });
@@ -537,8 +551,128 @@ $("new").onclick = () => {
   $("text").focus();
 };
 
+const chatKey = () => (account ? `user-${account.id}` : "demo");
+
+// --- config: keys, login, demo ---
+function showAccount() {
+  $("who").textContent = account ? account.email : "Demo · memory kept for 24 hours";
+  $("who").classList.toggle("signed-in", !!account);
+  $("account-status").replaceChildren(
+    ...(account
+      ? ["Logged in as ", el("strong", {}, account.email), ". Your memory is kept on the server, apart from everyone else's."]
+      : [
+          el("strong", {}, "Demo. "),
+          "Memory is kept for 24 hours, or until you clear this browser's data.",
+          auth ? " Log in to keep it." : " Login isn't set up on this server.",
+        ]),
+  );
+  $("login").hidden = !auth || !!account;
+  $("log-out-row").hidden = !account;
+}
+
+function configProblem(text) {
+  $("config-problem").textContent = text;
+}
+
+/** Disables the button while Supabase answers, so a slow network can't send the form twice. */
+async function busy(button, label, work) {
+  const idle = button.textContent;
+  button.disabled = true;
+  button.textContent = label;
+  configProblem("");
+  try {
+    await work();
+  } finally {
+    button.disabled = false;
+    button.textContent = idle;
+  }
+}
+
+const credentials = () => ({ email: $("email").value.trim(), password: $("password").value });
+
+$("open-config").onclick = () => $("config").showModal();
+for (const button of document.querySelectorAll("#config .close")) button.onclick = () => $("config").close();
+$("nvidia-key").value = localStorage.getItem("nvidia-key") ?? "";
+$("gemini-key").value = localStorage.getItem("gemini-key") ?? "";
+$("save-keys").onclick = () => {
+  for (const name of ["nvidia-key", "gemini-key"]) localStorage.setItem(name, $(name).value.trim());
+  configProblem("");
+  $("save-keys").textContent = "Saved";
+  setTimeout(() => ($("save-keys").textContent = "Save keys"), 1500);
+};
+$("log-in").onclick = () =>
+  busy($("log-in"), "Logging in…", async () => {
+    const { error } = await auth.auth.signInWithPassword(credentials());
+    if (error) return configProblem(error.message);
+    location.reload(); // simplest way to load this account's chat and memory
+  });
+$("sign-up").onclick = () =>
+  busy($("sign-up"), "Creating…", async () => {
+    const { data, error } = await auth.auth.signUp({ ...credentials(), options: { emailRedirectTo: location.origin } });
+    if (error) return configProblem(error.message);
+    if (data.session) return location.reload();
+    configProblem("Check your email to confirm the account, then log in.");
+  });
+/** Demo needs both keys: it saves them and goes to the chat, or points at the empty ones and stays here. */
+$("demo").onclick = () => {
+  const ids = ["nvidia-key", "gemini-key"];
+  const missing = ids.filter((id) => !$(id).value.trim());
+  for (const id of ids) $(id).ariaInvalid = String(missing.includes(id));
+  if (missing.length) {
+    configProblem(`Add your ${missing.map((id) => (id === "nvidia-key" ? "NVIDIA" : "Gemini")).join(" and ")} API key${missing.length > 1 ? "s" : ""} to continue.`);
+    $(missing[0]).scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    return $(missing[0]).focus({ preventScroll: true });
+  }
+  $("save-keys").click();
+  $("config").close();
+};
+for (const id of ["nvidia-key", "gemini-key"]) $(id).addEventListener("input", () => ($(id).ariaInvalid = "false"));
+$("log-out").onclick = async () => {
+  await auth.auth.signOut();
+  location.reload();
+};
+for (const id of ["email", "password"]) {
+  $(id).onkeydown = (event) => {
+    if (event.key === "Enter") $("log-in").click(); // a handler that returns false would cancel every other key
+  };
+}
+for (const id of ["nvidia-key", "gemini-key"]) {
+  $(id).onkeydown = (event) => {
+    if (event.key === "Enter") $("save-keys").click(); // a handler that returns false would cancel every other key
+  };
+}
+
+/** Shows a key as plain text, or masks it again. */
+function reveal(id, visible) {
+  $(id).type = visible ? "text" : "password";
+  document.querySelector(`.reveal[data-for="${id}"]`).ariaPressed = String(visible);
+}
+for (const button of document.querySelectorAll(".reveal")) {
+  button.onclick = () => reveal(button.dataset.for, $(button.dataset.for).type === "password");
+}
+// masked again whenever the dialog closes, so keys aren't left on screen
+$("config").addEventListener("close", () => ["nvidia-key", "gemini-key"].forEach((id) => reveal(id, false)));
+
+/** Loads Supabase only if the server has it set up. */
+async function setUpLogin() {
+  const config = await (await fetch("/config")).json();
+  if (!config.supabase_url || !config.supabase_key) return;
+  // shortcut: loaded from a CDN without an integrity hash, self-host the file if the CDN can't be trusted with keys
+  await new Promise((resolve, reject) => {
+    const script = el("script", { src: "https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js" });
+    script.onload = resolve;
+    script.onerror = () => reject(new Error("Couldn't load the login library. Demo mode only for now."));
+    document.head.append(script);
+  });
+  auth = window.supabase.createClient(config.supabase_url, config.supabase_key);
+  account = (await auth.auth.getSession()).data.session?.user ?? null;
+}
+
 new ResizeObserver(() => drawLinks(false)).observe($("stage"));
 render();
+await setUpLogin().catch((error) => configProblem(error.message));
+showAccount();
+if (!localStorage.getItem("nvidia-key") || !localStorage.getItem("gemini-key")) $("config").showModal();
 saved().then((chat) => {
   if (!chat?.turns.length || turns.length) return;
   ({ session, turns } = chat);

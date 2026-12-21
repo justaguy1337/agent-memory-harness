@@ -1,16 +1,25 @@
 import json
+import os
 import threading
+import time
 import urllib.error
 import urllib.request
 from http.server import ThreadingHTTPServer
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from harness import llm, loop, tools
+from harness.scope import KEYS, ROOT
 from live import server
 from memory import ingest, recall
 from tests.conftest import real_ingest, real_recall
 from tests.fakes import FakeLLM, call, fake_embed, say
+
+DEMO = "a" * 32
+KEYS_SENT = {"X-Nvidia-Key": "nv-test", "X-Gemini-Key": "gm-test"}
+USER = "12345678-1234-1234-1234-123456789abc"
 
 
 @pytest.fixture
@@ -24,7 +33,9 @@ def url():
 
 def request(url: str, body: dict | None = None, **headers: str) -> tuple[int, bytes]:
     data = None if body is None else json.dumps(body).encode()
-    headers = {"Content-Type": "application/json"} | {k.replace("_", "-"): v for k, v in headers.items()}
+    sent = {"Content-Type": "application/json", "X-Demo-Id": DEMO} | KEYS_SENT
+    headers = sent | {k.replace("_", "-"): v for k, v in headers.items()}
+    headers = {k: v for k, v in headers.items() if v is not None}  # None leaves a default header out
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data, headers), timeout=10) as response:
             return response.status, response.read()
@@ -32,13 +43,14 @@ def request(url: str, body: dict | None = None, **headers: str) -> tuple[int, by
         return e.code, e.read()
 
 
-def send(url: str, text: str, session: str | None = None) -> tuple[str, dict]:
+def send(url: str, text: str, session: str | None = None, **headers: str) -> tuple[str, dict]:
     """Send a message, then poll as the page does, until the turn is finished."""
-    status, body = request(f"{url}/message", {"text": text, "session": session})
+    status, body = request(f"{url}/message", {"text": text, "session": session}, **headers)
     assert status == 200
     started, spans = json.loads(body), []
     while True:
-        turn = json.loads(request(f"{url}/turn?session={started['session']}&from={started['from'] + len(spans)}")[1])
+        path = f"/turn?session={started['session']}&from={started['from'] + len(spans)}"
+        turn = json.loads(request(url + path, **headers)[1])
         spans += turn["spans"]
         if not turn["running"]:
             return started["session"], turn | {"spans": {s["span"]: s for s in spans}}
@@ -93,8 +105,12 @@ def test_chat_goes_on_after_the_server_was_stopped_mid_answer(url, monkeypatch, 
     with monkeypatch.context() as m:
         m.setattr(llm, "chat", FakeLLM(call("calculator", expression="2*3")))
         m.setattr(tools, "execute", stopped)
-        with pytest.raises(KeyboardInterrupt):
-            loop.run("what is 2*3?", "live-1")
+        demo = ROOT.set(server.DATA / "demo" / DEMO)
+        try:
+            with pytest.raises(KeyboardInterrupt):
+                loop.run("what is 2*3?", "live-1")
+        finally:
+            ROOT.reset(demo)
     fake = FakeLLM(say("back"))
     monkeypatch.setattr(llm, "chat", fake)
     assert send(url, text, "live-1")[1]["answer"] == "back"
@@ -109,8 +125,9 @@ def test_long_message_is_accepted_and_a_huge_one_refused(url, monkeypatch):
 
 
 def test_second_message_waits_for_the_first(url):
-    with server._busy:
+    with server._locks.setdefault(server.DATA / "demo" / DEMO, threading.Lock()):
         assert request(f"{url}/message", {"text": "hi"})[0] == 409
+        assert request(f"{url}/message", {"text": "hi"}, X_Demo_Id="b" * 32)[0] == 200  # others aren't held up
 
 
 @pytest.mark.parametrize("session", ["../../.env", "live-1/../x", "20261220-173904"])
@@ -126,6 +143,80 @@ def test_other_websites_are_refused(url):
 
 
 def test_page_files_are_served(url):
-    for path in ("/", "/style.css", "/app.js"):
-        assert request(url + path)[0] == 200
+    for path in ("/", "/style.css", "/app.js", "/icon.svg", "/config"):
+        assert request(url + path, X_Demo_Id=None)[0] == 200
     assert request(f"{url}/../server.py")[0] == 404
+
+
+def test_each_person_sees_only_their_own_memory(url, monkeypatch):
+    monkeypatch.setattr(ingest, "ingest", real_ingest)
+    monkeypatch.setattr(llm, "embed", fake_embed)
+    monkeypatch.setattr(llm, "chat", FakeLLM(say("ok"), save("User lives in Pune", "Pune")))
+    session, _ = send(url, "I live in Pune")
+    other = {"X_Demo_Id": "b" * 32}
+
+    assert [m["content"] for m in json.loads(request(f"{url}/memories")[1])] == ["User lives in Pune"]
+    assert json.loads(request(f"{url}/memories", **other)[1]) == []
+    assert request(f"{url}/turn?session={session}&from=0", **other)[0] == 404
+    assert (server.DATA / "demo" / DEMO / "data" / "memory.db").exists()
+    assert not Path("data/memory.db").exists()  # nothing lands in the shared database
+
+
+def test_requests_need_a_person_and_messages_need_keys(url):
+    assert request(f"{url}/memories", X_Demo_Id=None)[0] == 401
+    assert request(f"{url}/memories", X_Demo_Id="../../x")[0] == 401
+    assert request(f"{url}/message", {"text": "hi"}, X_Nvidia_Key=None)[0] == 400
+    assert request(f"{url}/message", {"text": "hi"}, Authorization="Bearer forged")[0] == 401  # no Supabase set up
+
+
+def test_the_persons_own_keys_are_used(url, monkeypatch):
+    def chat(*args, **kwargs):
+        seen.append(KEYS.get())
+        return say("ok")
+
+    seen: list = []
+    monkeypatch.setattr(llm, "chat", chat)
+    send(url, "hi")
+    assert seen == [{"NVIDIA_API_KEY": "nv-test", "GEMINI_API_KEY": "gm-test"}]
+    token = KEYS.set({"NVIDIA_API_KEY": "nv"})
+    try:
+        with pytest.raises(RuntimeError, match="GEMINI_API_KEY is missing"):
+            llm._api_key("GEMINI_API_KEY")  # never the server's own .env key
+    finally:
+        KEYS.reset(token)
+
+
+def test_logged_in_person_gets_their_own_folder(url, monkeypatch):
+    monkeypatch.setattr(server, "_account", lambda token: USER if token == "good" else None)
+    monkeypatch.setattr(llm, "chat", FakeLLM(say("ok")))
+    send(url, "hi", Authorization="Bearer good")
+    assert (server.DATA / "users" / USER / "state").exists()
+    assert request(f"{url}/memories", Authorization="Bearer bad")[0] == 401
+
+
+def test_login_token_is_checked_with_supabase_and_remembered(monkeypatch):
+    calls = []
+
+    def get(url, headers, timeout):
+        calls.append((url, headers["Authorization"]))
+        ok = headers["Authorization"] == "Bearer good"
+        return SimpleNamespace(status_code=200 if ok else 401, json=lambda: {"id": USER} if ok else {"msg": "bad"})
+
+    monkeypatch.setattr(server, "_setting", {"SUPABASE_URL": "https://x.supabase.co", "SUPABASE_ANON_KEY": "anon"}.get)
+    monkeypatch.setattr(server.httpx2, "get", get)
+    monkeypatch.setattr(server, "_logins", {})
+    assert server._account("good") == USER
+    assert server._account("good") == USER
+    assert server._account("bad") is None
+    assert calls == [("https://x.supabase.co/auth/v1/user", "Bearer good"), ("https://x.supabase.co/auth/v1/user", "Bearer bad")]
+
+
+def test_demos_are_deleted_after_a_day():
+    old, new = server.DATA / "demo" / ("1" * 32), server.DATA / "demo" / ("2" * 32)
+    for root in (old, new):
+        (root / "data").mkdir(parents=True)
+        (root / "created").touch()
+    day_ago = time.time() - server.DEMO_TTL_S - 1
+    os.utime(old / "created", (day_ago, day_ago))
+    server._expire_demos()
+    assert not old.exists() and new.exists()

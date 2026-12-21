@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 
 from context import assembler, compactor
 from harness import llm, tools
+from harness.scope import ROOT
 from memory import ingest, recall
 
 MAX_REPAIRS = 2
@@ -145,7 +146,7 @@ def _remember(state: State) -> None:
 
 
 def _path(session_id: str) -> Path:
-    return Path("state") / f"{session_id}.json"
+    return ROOT.get() / "state" / f"{session_id}.json"
 
 
 def _load_or_start(task: str, session_id: str, now: datetime) -> State:
@@ -172,7 +173,7 @@ def _load_or_start(task: str, session_id: str, now: datetime) -> State:
 
 def _save(state: State) -> None:
     path = _path(state.session_id)
-    path.parent.mkdir(exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")  # write then rename, so a crash never leaves a half-written state
     tmp.write_text(state.model_dump_json(indent=2), encoding="utf-8")
     for attempt in range(10):

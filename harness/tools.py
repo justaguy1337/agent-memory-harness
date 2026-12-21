@@ -1,4 +1,5 @@
 import ast
+import contextvars
 import operator
 import threading
 import time
@@ -9,6 +10,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field, ValidationError
 
 from harness.llm import ToolCall
+from harness.scope import ROOT
 from obs import trace
 
 
@@ -62,7 +64,7 @@ def _execute(call: ToolCall) -> ToolResult:
             outcome.append(ToolResult(content={"error": f"{type(e).__name__}: {e}"}, status="error"))
 
     # shortcut: a timed-out thread keeps running in the background, use a subprocess once tools have side effects
-    thread = threading.Thread(target=target, daemon=True)
+    thread = threading.Thread(target=contextvars.copy_context().run, args=(target,), daemon=True)
     thread.start()
     thread.join(tool.timeout_s)
     if not outcome:
@@ -122,7 +124,7 @@ def calculator(args: CalculatorArgs) -> str:
 
 
 def read_file(args: ReadFileArgs) -> str:
-    root = Path("workspace").resolve()
+    root = (ROOT.get() / "workspace").resolve()
     path = Path(args.path)
     if path.parts[:1] == ("workspace",):  # models often repeat the directory name
         path = path.relative_to("workspace")
@@ -135,7 +137,7 @@ def read_file(args: ReadFileArgs) -> str:
 def search_notes(args: SearchNotesArgs) -> str:
     hits = [
         f"{path.name}:{number}: {line}"
-        for path in sorted(Path("notes").glob("*.md"))
+        for path in sorted((ROOT.get() / "notes").glob("*.md"))
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1)
         if args.query.lower() in line.lower()
     ]

@@ -17,6 +17,7 @@ from google import genai
 from google.genai import errors, types
 from pydantic import BaseModel
 
+from harness.scope import KEYS
 from obs import trace
 
 if TYPE_CHECKING:
@@ -203,19 +204,30 @@ def _retryable(e: Exception) -> bool:
     return isinstance(e, httpx2.TransportError)  # timeouts and dropped connections
 
 
-@cache
 def _nvidia() -> httpx2.Client:
-    headers = {"Authorization": f"Bearer {_api_key('NVIDIA_API_KEY')}"}
-    return httpx2.Client(base_url=CHAT_URL, headers=headers, timeout=TIMEOUT_S)
+    return _nvidia_for(_api_key("NVIDIA_API_KEY"))
+
+
+def _gemini() -> genai.Client:
+    return _gemini_for(_api_key("GEMINI_API_KEY"))
+
+
+# shortcut: one client per key is kept forever, use an LRU cache once a server sees thousands of keys
+@cache
+def _nvidia_for(key: str) -> httpx2.Client:
+    return httpx2.Client(base_url=CHAT_URL, headers={"Authorization": f"Bearer {key}"}, timeout=TIMEOUT_S)
 
 
 @cache
-def _gemini() -> genai.Client:
-    options = types.HttpOptions(timeout=TIMEOUT_S * 1000)
-    return genai.Client(api_key=_api_key("GEMINI_API_KEY"), http_options=options)
+def _gemini_for(key: str) -> genai.Client:
+    return genai.Client(api_key=key, http_options=types.HttpOptions(timeout=TIMEOUT_S * 1000))
 
 
 def _api_key(name: str) -> str:
+    if (keys := KEYS.get()) is not None:  # the live server's user: their own key, never the server's .env
+        if key := keys.get(name):
+            return key
+        raise RuntimeError(f"{name} is missing: add it on the Config tab")
     if key := os.environ.get(name):
         return key
     env = Path(__file__).parent.parent / ".env"

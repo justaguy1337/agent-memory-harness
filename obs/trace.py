@@ -1,7 +1,8 @@
 import json
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Any
+
+from harness.scope import ROOT
 
 
 def emit(
@@ -30,7 +31,7 @@ def emit(
         "error": error,
         "data": {} if data is None else data,
     }
-    path = Path("traces") / f"{session_id}.jsonl"
-    path.parent.mkdir(exist_ok=True)
+    path = ROOT.get() / "traces" / f"{session_id}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a", encoding="utf-8") as f:
         f.write(json.dumps(record) + "\n")
