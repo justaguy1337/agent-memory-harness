@@ -555,14 +555,14 @@ const chatKey = () => (account ? `user-${account.id}` : "demo");
 
 // --- config: keys, login, demo ---
 function showAccount() {
-  $("who").textContent = account ? account.email : "Demo · memory kept for 24 hours";
+  $("who").textContent = account ? account.email : "Demo · memory kept up to 24 hours";
   $("who").classList.toggle("signed-in", !!account);
   $("account-status").replaceChildren(
     ...(account
       ? ["Logged in as ", el("strong", {}, account.email), ". Your memory is kept on the server, apart from everyone else's."]
       : [
           el("strong", {}, "Demo. "),
-          "Memory is kept for 24 hours, or until you clear this browser's data.",
+          "Memory is kept for up to 24 hours. It can reset sooner if the server restarts or you clear this browser's data.",
           auth ? " Log in to keep it." : " Login isn't set up on this server.",
         ]),
   );

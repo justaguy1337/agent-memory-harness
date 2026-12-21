@@ -1,5 +1,6 @@
 import json
 import os
+import shutil
 import threading
 import time
 import urllib.error
@@ -8,6 +9,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx2
 import pytest
 
 from harness import llm, loop, tools
@@ -20,6 +22,43 @@ from tests.fakes import FakeLLM, call, fake_embed, say
 DEMO = "a" * 32
 KEYS_SENT = {"X-Nvidia-Key": "nv-test", "X-Gemini-Key": "gm-test"}
 USER = "12345678-1234-1234-1234-123456789abc"
+SYNCED = {"SUPABASE_URL": "https://x.supabase.co", "SUPABASE_SERVICE_KEY": "secret"}
+
+
+@pytest.fixture(autouse=True)
+def no_supabase(monkeypatch):
+    """The server reads Supabase settings from the real .env; tests choose their own."""
+    monkeypatch.setattr(server, "_setting", {}.get)
+
+
+class FakeStorage:
+    """Supabase Storage: keeps uploaded files by URL, answers like Supabase for a missing one."""
+
+    def __init__(self) -> None:
+        self.files: dict[str, bytes] = {}
+        self.calls: list[tuple[str, str]] = []
+        self.down = False
+
+    def __call__(self, method, url, headers, timeout, content=None):
+        assert headers["apikey"] == "secret"
+        self.calls.append((method, url))
+        if self.down:
+            raise httpx2.ConnectError("down")
+        if method == "POST":
+            self.files[url] = content
+            return SimpleNamespace(status_code=200, text="{}")
+        if url in self.files:
+            return SimpleNamespace(status_code=200, content=self.files[url], text="")
+        return SimpleNamespace(status_code=400, text='{"statusCode":"404","error":"not_found","message":"Object not found"}')
+
+
+@pytest.fixture
+def storage(monkeypatch):
+    fake = FakeStorage()
+    monkeypatch.setattr(server, "_setting", SYNCED.get)
+    monkeypatch.setattr(server.httpx2, "request", fake)
+    monkeypatch.setattr(server, "_account", lambda token: USER if token == "good" else None)
+    return fake
 
 
 @pytest.fixture
@@ -220,3 +259,34 @@ def test_demos_are_deleted_after_a_day():
     os.utime(old / "created", (day_ago, day_ago))
     server._expire_demos()
     assert not old.exists() and new.exists()
+
+
+def test_account_memory_comes_back_after_the_disk_is_wiped(url, monkeypatch, storage):
+    monkeypatch.setattr(ingest, "ingest", real_ingest)
+    monkeypatch.setattr(llm, "embed", fake_embed)
+    monkeypatch.setattr(llm, "chat", FakeLLM(say("ok"), save("User lives in Pune", "Pune")))
+    send(url, "I live in Pune", Authorization="Bearer good")
+    assert list(storage.files) == [f"https://x.supabase.co/storage/v1/object/memory/users/{USER}.zip"]
+
+    shutil.rmtree(server.DATA / "users" / USER)  # what Render does on every restart
+    status, body = request(f"{url}/memories", Authorization="Bearer good")
+    assert status == 200
+    assert [m["content"] for m in json.loads(body)] == ["User lives in Pune"]
+
+
+def test_new_account_starts_empty(url, storage):
+    assert json.loads(request(f"{url}/memories", Authorization="Bearer good")[1]) == []
+    assert (server.DATA / "users" / USER).exists()
+
+
+def test_unreachable_storage_refuses_instead_of_starting_empty(url, storage):
+    storage.down = True
+    assert request(f"{url}/memories", Authorization="Bearer good")[0] == 503
+    assert request(f"{url}/message", {"text": "hi"}, Authorization="Bearer good")[0] == 503
+    assert not (server.DATA / "users" / USER).exists()  # an empty folder would be uploaded over the real copy
+
+
+def test_demos_are_not_copied_to_storage(url, monkeypatch, storage):
+    monkeypatch.setattr(llm, "chat", FakeLLM(say("ok")))
+    send(url, "hi")
+    assert storage.calls == []
