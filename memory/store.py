@@ -7,6 +7,8 @@ from typing import Any
 
 import numpy as np
 
+from harness.scope import ROOT
+
 DB_PATH = Path("data/memory.db")
 SINGLE_VALUED = {"LIVES_IN", "WORKS_FOR", "ROLE", "USES_PRIMARY"}
 # One main tool per kind, e.g. USES_PRIMARY_EDITOR.
@@ -37,7 +39,7 @@ CREATE TRIGGER IF NOT EXISTS edges_no_delete BEFORE DELETE ON edges
 
 
 def connect(path: Path | str | None = None) -> sqlite3.Connection:
-    path = path or DB_PATH
+    path = path or ROOT.get() / DB_PATH  # an absolute DB_PATH (eval, scripts) ignores ROOT
     if path != ":memory:":
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)

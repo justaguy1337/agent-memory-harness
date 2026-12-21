@@ -57,6 +57,64 @@ textarea::placeholder { color: var(--night-muted) }
 .chat #send:hover:not(:disabled) { background: oklch(88% .17 85) }
 #problem { color: var(--night-error); font-size: .9375rem }
 #problem:not(:empty) { margin-top: 8px }
+.chat .actions { display: flex; gap: 8px }
+.who-am-i { flex-basis: 100%; display: flex; align-items: center; gap: 8px; color: var(--night-muted); font-size: .875rem }
+.who-am-i::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--amber) }
+.who-am-i.signed-in::before { background: var(--memories) }
+
+/* config: the same dark panel, buttons and fields as the chat */
+#config { color-scheme: dark; margin: auto; width: min(30rem, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0;
+  border: 1px solid var(--night-edge); border-radius: 8px; background: var(--night); color: var(--night-text);
+  box-shadow: 0 24px 64px oklch(0% 0 0 / .35); scrollbar-color: var(--night-edge) transparent }
+#config[open] { animation: rise .22s var(--ease) }
+#config::backdrop { background: oklch(13% 0 0 / .55) }
+@keyframes rise { from { opacity: 0; transform: translateY(8px) } }
+@media (prefers-reduced-motion: reduce) { #config[open] { animation: none } }
+#config :focus-visible { outline-color: var(--amber) }
+.config header { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 12px 20px;
+  border-bottom: 1px solid var(--night-edge) }
+.config section { display: grid; gap: 10px; padding: 18px 20px; border-bottom: 1px solid var(--night-edge) }
+.config h3 { font-size: .9375rem; font-weight: 600 }
+.config .hint { color: var(--night-muted); font-size: .875rem }
+.config .status { padding: 10px 12px; border-radius: 3px; background: var(--night-raised); font-size: .9375rem }
+.config .status strong { font-weight: 600 }
+.config .fields { display: grid; gap: 6px }
+.config label { margin: 8px 0 0 }
+.config label span { color: var(--night-muted); opacity: .8 }
+.config .label-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-top: 8px }
+.config .label-row label { margin: 0 }
+.config a { color: var(--amber); font-size: .875rem; text-underline-offset: 3px }
+.config input { width: 100%; padding: 10px 12px; border: 1px solid var(--night-edge); border-radius: 3px;
+  background: var(--night-raised); color: inherit; font: inherit; caret-color: var(--amber); transition: border-color .15s }
+.config input:hover { border-color: var(--night-muted) }
+.config input[aria-invalid=true] { border-color: var(--night-error) }
+/* Autofill and some browsers' own dark modes recolor fields: keep typed text light on the dark field.
+   The inset shadow paints over the autofill background, which can't be set directly. */
+.config input { -webkit-text-fill-color: var(--night-text) }
+.config input:autofill { -webkit-text-fill-color: var(--night-text); box-shadow: 0 0 0 100px var(--night-raised) inset }
+.config input:-webkit-autofill { -webkit-text-fill-color: var(--night-text); box-shadow: 0 0 0 100px var(--night-raised) inset }
+.config input::placeholder { color: var(--night-muted); opacity: .6 }
+.config button { border: 1px solid var(--night-edge); border-radius: 3px; background: transparent; padding: 8px 14px;
+  font-size: .9375rem; transition: background .15s, border-color .15s }
+.config button:hover:not(:disabled) { background: var(--night-raised); border-color: var(--night-muted) }
+.config button:disabled { opacity: .5 }
+.config .primary { border-color: var(--amber); background: var(--amber); color: var(--on-amber); font-weight: 600 }
+.config .primary:hover:not(:disabled) { border-color: oklch(88% .17 85); background: oklch(88% .17 85) }
+.config .x { display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-color: transparent }
+.config .link { justify-self: start; margin-top: 6px; padding: 4px 0; border: 0; color: var(--night-muted);
+  text-decoration: underline; text-underline-offset: 3px }
+.config .link:hover:not(:disabled) { background: none; color: var(--night-text) }
+.config .row { display: flex; gap: 8px; margin-top: 10px }
+.config .row[hidden], .config .fields[hidden] { display: none }
+.config footer { display: flex; justify-content: flex-end; padding: 14px 20px }
+.config .key-field { position: relative }
+.config .key-field input { padding-right: 46px; font-family: var(--mono); font-size: .875rem }
+.config .reveal { position: absolute; top: 50%; right: 4px; translate: 0 -50%; display: grid; place-items: center;
+  width: 36px; height: 36px; padding: 0; border-color: transparent; color: var(--night-muted) }
+.config .reveal:hover:not(:disabled) { background: var(--night); border-color: transparent; color: var(--night-text) }
+.config .reveal[aria-pressed=true] .eye, .config .reveal[aria-pressed=false] .eye-off { display: none }
+#config-problem { margin: 14px 20px 0; color: var(--night-error); font-size: .9375rem }
+#config-problem:empty { display: none }
 
 /* canvas */
 .canvas { min-height: 0; overflow-y: auto; scrollbar-gutter: stable; padding: 24px clamp(20px, 3vw, 44px) 64px; scrollbar-color: var(--edge) transparent }
