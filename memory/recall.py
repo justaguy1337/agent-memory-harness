@@ -245,8 +245,10 @@ def _graph(conn: sqlite3.Connection, query: str, top_semantic: list[str]) -> lis
         for entity in (edge["src_entity"], edge["dst_entity"])
     }
     from_names = set(_full_text(conn, "entities_fts", "entity_id", query))
-    edges = {entity: store.edges_for_entities(conn, [entity]) for entity in from_memories | from_names}
-    # fewest edges first: User is linked to almost everything and would fill every place
+    # User is linked to almost everything, so as a seed it would rank every memory and boost unrelated ones
+    user = {row[0] for row in conn.execute("SELECT id FROM entities WHERE norm_name = 'user'")}
+    edges = {entity: store.edges_for_entities(conn, [entity]) for entity in (from_memories | from_names) - user}
+    # fewest edges first: the most specific seed fills the first places
     seeds = sorted(edges, key=lambda e: (not (e in from_memories and e in from_names), len(edges[e]), e))
     newest_first = (edge["memory_id"] for seed in seeds for edge in reversed(edges[seed]))
     return list(dict.fromkeys(newest_first))

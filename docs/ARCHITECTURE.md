@@ -148,8 +148,9 @@ If an ended fact is the first one known, it counts as active until a current one
 Signals (each returns top 30 memory ids, ranked; forgotten rows excluded):
 1. **semantic**: cosine(query_emb, memory.embedding), numpy.
 2. **keyword**: FTS5 `bm25` over memories_fts.
-3. **graph**: seeds = entities of top-5 semantic memories ∪ FTS matches on entity names;
-   entities found by both rank first, then those with the fewest edges (`User` touches nearly everything).
+3. **graph**: seeds = entities of top-5 semantic memories ∪ FTS matches on entity names, minus `User`: it touches
+   nearly everything, so it would give every memory a graph rank and an RRF boost. Entities found both ways rank
+   first, then those with the fewest edges.
    Candidates = memories attached to 1-hop edges of seeds, newest first within a seed.
 4. **temporal**: active only if `dateparser` finds a time reference → window [start, end];
    memories inside the window, ranked by |event_time − window_center|. Otherwise inactive.
