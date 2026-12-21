@@ -2,14 +2,19 @@
 
 Each person gets their own folder (memory, state, traces): data/users/<supabase id>/ once logged in, or
 data/demo/<random id>/ for a demo, deleted 24 h after it starts. They bring their own API keys, sent with each message.
+Hosts whose disk is wiped on restart (Render free): with SUPABASE_SERVICE_KEY set, each account's memory and state are
+copied to Supabase Storage after every turn and brought back on its first request after a restart. Demos are not.
 """
 
+import io
 import json
 import os
 import re
 import shutil
+import sys
 import threading
 import time
+import zipfile
 from contextlib import closing
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -33,6 +38,8 @@ DEMO_ID = re.compile(r"[0-9a-f]{32}")
 USER_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")  # Supabase user ids are UUIDs
 KEY_HEADERS = {"NVIDIA_API_KEY": "X-Nvidia-Key", "GEMINI_API_KEY": "X-Gemini-Key"}
 LOGIN_CHECK_S = 60  # a login token is checked with Supabase at most this often
+BUCKET = "memory"  # private Supabase Storage bucket: one users/<id>.zip per account
+KEPT = ("data", "state")  # what a restart must not lose; traces only matter while a turn runs
 MAX_BODY = 700_000  # bytes: the 100,000 characters the page allows, even if each is escaped
 SESSION = re.compile(r"live-[\d-]+")
 FILES = {
@@ -47,6 +54,7 @@ _locks: dict[Path, threading.Lock] = {}  # person's folder -> held while their m
 _started: dict[tuple[Path, str], datetime] = {}  # (folder, session) -> when its latest message was sent
 _crashed: dict[tuple[Path, str], str] = {}
 _logins: dict[str, tuple[str, float]] = {}  # login token -> (user id, when Supabase confirmed it)
+_restoring = threading.Lock()  # shortcut: one restore at a time for everyone, use one per person if restores queue up
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -64,6 +72,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "not found"}, 404)
         if not (root := self._root()):
             return self._json({"error": "Log in, or start a demo, on the Config tab."}, 401)
+        if not _restore(root):
+            return self._json({"error": "Couldn't load your memory right now. Try again in a moment."}, 503)
         ROOT.set(root)  # each request runs in its own thread, so this ends with it
         if url.path == "/memories":
             self._json(_memories())
@@ -95,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
         keys = {name: self.headers.get(header, "").strip() for name, header in KEY_HEADERS.items()}
         if not all(keys.values()):
             return self._json({"error": "Add your NVIDIA and Gemini API keys on the Config tab."}, 400)
+        if not _restore(root):
+            return self._json({"error": "Couldn't load your memory right now. Try again in a moment."}, 503)
         busy = _locks.setdefault(root, threading.Lock())
         if not busy.acquire(blocking=False):
             return self._json({"error": "Still working on the previous message. Try again in a moment."}, 409)
@@ -149,7 +161,70 @@ def _work(text: str, root: Path, keys: dict[str, str], session: str, now: dateti
     except Exception as e:
         _crashed[root, session] = f"{type(e).__name__}: {e}"
     finally:
-        _locks[root].release()
+        try:
+            _save_copy(root)  # even after a failed turn: it may have saved memories first
+        finally:
+            _locks[root].release()
+
+
+def _synced(root: Path) -> bool:
+    """Accounts are copied to Supabase Storage when the server has its secret key. Demos never are."""
+    return root.parent == DATA / "users" and bool(_setting("SUPABASE_URL") and _setting("SUPABASE_SERVICE_KEY"))
+
+
+def _storage(method: str, root: Path, **kwargs: Any) -> httpx2.Response:
+    key = _setting("SUPABASE_SERVICE_KEY")  # secret: stays on the server, never sent to the page
+    headers = {"apikey": key, "Authorization": f"Bearer {key}"} | kwargs.pop("headers", {})
+    url = f"{_setting('SUPABASE_URL')}/storage/v1/object/{BUCKET}/users/{root.name}.zip"
+    return httpx2.request(method, url, headers=headers, timeout=60, **kwargs)
+
+
+def _restore(root: Path) -> bool:
+    """Brings an account's files back after the host wiped its disk. False if Storage can't be read:
+    starting empty then would overwrite the stored copy after the next turn."""
+    if root.exists() or not _synced(root):
+        return True
+    with _restoring:
+        if root.exists():
+            return True
+        try:
+            response = _storage("GET", root)
+            if response.status_code == 200:
+                unpacked = root.with_name(f"{root.name}.restoring")
+                shutil.rmtree(unpacked, ignore_errors=True)
+                with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
+                    archive.extractall(unpacked)  # extractall drops absolute paths and ".." parts
+                unpacked.rename(root)
+            elif response.status_code in (400, 404) and "not found" in response.text.lower():
+                root.mkdir(parents=True)  # a new account: nothing stored yet
+            else:
+                return False
+        except (httpx2.HTTPError, zipfile.BadZipFile, OSError):
+            return False
+    return True
+
+
+def _save_copy(root: Path) -> None:
+    """Uploads an account's memory and state, so a restart can bring them back.
+    shortcut: the whole zip every turn, upload only what changed once files pass a few MB"""
+    if not _synced(root):
+        return
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for part in KEPT:
+            for path in sorted((root / part).rglob("*")):
+                if path.is_file() and path.suffix != ".tmp":
+                    archive.write(path, path.relative_to(root).as_posix())
+    for _ in range(2):
+        try:
+            response = _storage("POST", root, content=buffer.getvalue(),
+                                headers={"Content-Type": "application/zip", "x-upsert": "true"})
+            if response.status_code == 200:
+                return
+        except httpx2.HTTPError:
+            pass
+    # shortcut: only the server log hears of it, show it on the page if uploads ever fail in practice
+    print(f"couldn't copy {root.name} to Supabase Storage; it is only on this disk until the next restart", file=sys.stderr)
 
 
 def _account(token: str) -> str | None:
