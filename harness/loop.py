@@ -27,6 +27,7 @@ class State(BaseModel):
     sent: list[dict[str, Any]] = []  # what the latest LLM call was given, for the live page
     now: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))  # when the task started
     memories: list[tuple[float, str]] | None = None  # (score, line); None = not recalled yet for this task
+    facts: list[str] = []  # connected facts for this task, best first
     answer: str | None = None
     error: str | None = None
 
@@ -123,7 +124,13 @@ def _recall(state: State, use: Set[str]) -> None:
         results = recall.recall(query, state.now, use=use, session_id=state.session_id, step=state.step + 1)
         state.memories = [(r.score, assembler.memory_line(r.memory)) for r in results]
     except Exception:
-        state.memories = []  # fail-open: recall has already traced the error
+        state.memories, results = [], []  # fail-open: recall has already traced the error
+    state.facts = []
+    if "connected" in use:
+        try:
+            state.facts = recall.connected(query, results, session_id=state.session_id, step=state.step + 1)
+        except Exception:
+            pass  # fail-open: connected has already traced the error
 
 
 def _remember(state: State) -> None:

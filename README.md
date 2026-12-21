@@ -58,6 +58,18 @@ have to be comparable:
 rrf(m) = Σ 1 / (60 + rank_s(m))      over the active signals s
 ```
 
+### Connected facts
+
+Memories arrive as separate sentences, and a question like "Who was my boss in the city I lived in before?" needs several.
+So the context also lists the stored links within two steps of the question, each with when it held:
+
+```
+- User LIVES_IN Ghent (2024-04 → 2024-11)
+- User WORKS_FOR Lindewerk (2024-04 → 2024-11)
+```
+
+The model chains them and uses the dates to pick what held at the time asked about. No extra model calls.
+
 ### Recency, persistence decay and the supersession penalty
 
 ```
@@ -76,13 +88,14 @@ Nothing is deleted: events fade quickly, stable facts slowly, and memories that 
 |---|---|---|
 | system | 500 | never trimmed |
 | recalled memories | 800 | lowest scores dropped |
+| connected facts | 400 | furthest facts dropped |
 | rolling summary | 400 | truncated |
 | matching older messages | 400 | weakest matches dropped |
-| recent turns | the rest of 4000, at least a quarter | earlier turns summarised; the current one is kept whole |
+| recent turns | the rest of 4000, at least a quarter | earlier turns summarised; a current one too long is cut to fit |
 
-There are two limits. 4,000 tokens is the normal size: above it, earlier turns are folded into the summary. 128,000 is the
-maximum, and only the current turn can get there, so a long message or file is read whole instead of being cut. Ordinary
-chats stay small. From the next turn on, a large turn is folded like any other.
+The context never exceeds 4,000 tokens. Above it, earlier turns are folded into the summary, and a message or file
+too long to fit even then is cut, keeping its start and marking it `[truncated]`. The session keeps the full text, and
+from the next turn on it is folded like any other.
 
 Folding loses no text. The original messages stay in the session file, and passages that share words with the question are
 quoted back to the model. This search matches words, not meaning, so a question in quite different words can miss one.
@@ -122,6 +135,10 @@ changed. Earlier runs, each with older extraction, scored 90% (`full`) and 90% (
 
 **Measured just before one fix:** 3 of the 180 messages lost a link because the model sent it as a bare list, and one
 `full` miss (multi_hop-2) traces to such a link. Bare lists are now read, but this has not been measured again.
+
+**Not yet measured: connected facts and 10 harder questions.** Since this run, two users and 10 `multi_hop_hard`
+questions were added (written before the graph changes, by a session that hadn't seen its code), along with the
+connected-facts section and a `full_no_connected` config. The next run compares `full` with `full_no_connected` on them.
 
 ## Sample trace
 
@@ -212,7 +229,8 @@ On Windows, run `demo.sh` from Git Bash. What you tell the agent is stored unenc
 - Secrets are caught by keyword, so one that is never called a password or key can be stored.
 - The evaluation is small. Telling the recall variants apart needs more memories and harder questions.
 - Token counts are estimates. In two tests with long, number-heavy text the model counted about 20% more than we did, so the
-  128,000 maximum can mean over 150,000 real tokens.
+  4,000 limit can mean about 4,800 real tokens.
+- A message or file longer than the room left in 4,000 tokens is cut: the model sees only its start.
 - A long message is sent twice, once to answer it and once to extract memories from it.
 - The live page keeps one chat per browser: with two tabs open, the last one to save wins.
 - Two hosted providers with free-tier limits. Calls wait out a rate limit, so the demo can take a few minutes; if it

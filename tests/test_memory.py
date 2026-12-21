@@ -144,6 +144,48 @@ def test_extraction_sees_the_current_main_tools(fake):
     assert "(User, USES_PRIMARY_EDITOR, Zed)" in third and "Vim" not in third
 
 
+def test_extraction_sees_the_relation_names_in_use(fake):
+    def link(dst):
+        return save(memory(f"Acme buys from {dst}", triples=[("Acme", "BUYS_FROM", dst)]))
+
+    llm_calls = fake(link("Hopveld"), link("Verrima"))
+    real_ingest(user("x"), NOW)
+    real_ingest(user("x"), NOW)
+    first, second = (messages[1]["content"] for messages in llm_calls.seen)
+    assert "Relation names already used" not in first
+    assert "BUYS_FROM" in second
+
+
+def test_a_person_or_company_is_never_the_users_job(fake):
+    boss = memory("User's manager is Pieter", triples=[("User", "ROLE", "Pieter"), ("User", "MANAGER", "Pieter")])
+    job = memory("User is a data analyst at Kadeport", triples=[("User", "ROLE", "data analyst"), ("User", "WORKS_FOR", "Kadeport")])
+    fake(save(boss, job))
+    saved, dropped = extract.extract(user("x: my manager is Pieter, I am a data analyst at Kadeport"), NOW)
+    assert [[(t.relation, t.dst) for t in m.triples] for m in saved] == [
+        [("MANAGER", "Pieter")],
+        [("ROLE", "data analyst"), ("WORKS_FOR", "Kadeport")],
+    ]
+    assert dropped == ["triples: ROLE names Pieter, who has another link here, so it is not a job title"]
+
+
+def test_the_users_job_title_must_be_said(fake):
+    said = "My boss at Atelier Sombra is Duarte, I teach maths"
+    boss = memory("User's boss is Duarte", quote=said, triples=[("User", "MANAGER", "Duarte"), ("User", "ROLE", "employee")])
+    other = memory("User teaches maths", quote=said, triples=[("User", "ROLE", "maths teacher"), ("Duarte", "ROLE", "owner")])
+    fake(save(boss, other))
+    saved, dropped = extract.extract(user(said), NOW)
+    assert [[t.dst for t in m.triples] for m in saved] == [["Duarte"], ["maths teacher", "owner"]]  # one said word is enough
+    assert dropped == ["triples: ROLE employee is not in the conversation"]
+
+
+def test_relation_names_are_most_used_first(conn):
+    for dst in ("tea", "coffee"):
+        add_edge(conn, "LIKES", dst)
+    add_edge(conn, "LIVES_IN", "Pune")
+    assert store.relation_names(conn) == ["LIKES", "LIVES_IN"]
+    assert store.relation_names(conn, limit=1) == ["LIKES"]
+
+
 def test_repeating_a_fact_keeps_both_edges_active(conn):
     first, second = add_edge(conn, "LIVES_IN", "Pune"), add_edge(conn, "LIVES_IN", "pune")
     assert superseded_by(conn, first) is superseded_by(conn, second) is None

@@ -3,6 +3,7 @@
 const TIERS = {
   system: "Instructions",
   memories: "Memories",
+  facts: "Connected facts",
   summary: "Summary of older messages",
   earlier: "Matching earlier messages",
   recent: "Recent messages",
@@ -357,6 +358,11 @@ function sheetView(turn, isNew) {
         if (i >= 0) row.dataset.i = i;
         body.append(row);
       }
+    } else if (part.tier === "facts") {
+      const [head, ...lines] = part.messages[0].content.split("\n");
+      body.append(el("p", {}, head));
+      // a fact with an end date has changed since: shown like an outdated memory
+      for (const line of lines) body.append(el("p", { className: / → (\d{4}-\d{2}|ended)\)$/.test(line) ? "outdated" : "" }, el("span", { className: "text" }, line)));
     } else if (part.tier === "recent") {
       const earlier = turns[selected - 1]?.sheet?.find((other) => other.tier === "recent")?.messages ?? [];
       const last = JSON.stringify(earlier.at(-1));

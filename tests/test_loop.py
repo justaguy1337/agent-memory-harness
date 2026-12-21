@@ -126,7 +126,7 @@ def test_view_prints_spans(monkeypatch, capsys):
     assert "tokens_thinking" in out
     context_row = next(line for line in out.splitlines() if " context " in line)
     context = next(s for s in spans("s") if s["span"] == "context")
-    assert context_row.split()[-5:] == [str(n) for n in context["data"].values()]
+    assert context_row.split()[-len(context["data"]) :] == [str(n) for n in context["data"].values()]
 
 
 def test_view_reads_traces_from_before_tokens_thinking(capsys):
@@ -141,7 +141,7 @@ def test_html_view_shows_tools_and_memories_and_escapes_them(capsys):
     Path("traces").mkdir()
     base = dict(step=1, status="ok", tokens_in=0, tokens_out=0, latency_ms=1, error=None)
     recalled = dict(memory_id="m", score=0.5, signals={"semantic": 1}, content="User likes <script>tea")
-    tiers = dict(system=10, memories=20, summary=0, earlier=0, recent=70)
+    tiers = dict(system=10, memories=20, facts=15, summary=0, earlier=0, recent=70)
     rows = [
         base | dict(span="recall", data=[recalled]),
         base | dict(span="context", data=tiers | {"recent": 170}),
@@ -155,7 +155,8 @@ def test_html_view_shows_tools_and_memories_and_escapes_them(capsys):
     page = Path("traces/h.html").read_text(encoding="utf-8")
     assert "User likes &lt;script&gt;tea" in page and "<script" not in page
     assert "semantic #1" in page and "a &lt;b&gt; c" in page and "tool_call failed" in page
-    assert "width:70.00%" in page and 'title="earlier' not in page  # last build sets the bar; empty tiers draw nothing
+    assert "var(--facts)" in page and 'title="facts' in page and page.count("--facts: #") == 2  # light and dark
+    assert "width:60.87%" in page and 'title="earlier' not in page  # last build sets the bar; empty tiers draw nothing
 
 
 def test_save_survives_a_briefly_locked_state_file(monkeypatch):

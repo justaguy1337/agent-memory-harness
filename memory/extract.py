@@ -44,7 +44,13 @@ How to write triples (src, relation, dst):
 - Entities are short names; the user is always "User". Relations are UPPER_SNAKE_CASE.
 - Use exactly LIVES_IN, WORKS_FOR and ROLE for home, employer and job title, also for past ones (never LIVED_IN or
   WORKED_FOR).
-- A person's name is NAME, e.g. (User, NAME, <name>). It is never a ROLE: that is only for a job title.
+- A person's name is NAME, e.g. (User, NAME, <name>). It is never a ROLE: that is only for the user's own job title.
+- Link each person the user mentions to User by who they are to the user: "my manager is <name>" is
+  (User, MANAGER, <name>), "my best friend <name>" is (User, BEST_FRIEND, <name>), "my sister <name>" is
+  (User, SISTER, <name>). A manager or boss is never the user's ROLE.
+- dst is a short name of a person, place, thing or company, never a phrase: "<name> now runs <company>" is
+  (<name>, HEADS, <company>), not (<name>, ROLE, runs <company>).
+- Name what a link is about: (<company>, BUYS_HOPS_FROM, <farm>) or (<company>, GETS_TIMBER_FROM, <sawmill>), not USES.
 - A main tool is USES_PRIMARY_<KIND>, also for a past one. It needs words like "main", "mainly", "mostly" or a switch.
   Something the user is learning, trying or just uses is only LEARNING, TRIED or USES, never a main tool as well.
 - KIND is one word. With a purpose it is the purpose, whatever the tool is: "mainly use <tool> for invoices" is
@@ -143,12 +149,18 @@ def extract(
     now: datetime,
     *,
     main_tools: Sequence[str] = (),
+    relations: Sequence[str] = (),
     session_id: str = "default",
     step: int = 0,
 ) -> tuple[list[ExtractedMemory], list[str]]:
-    """Returns the valid memories and why others, or their triples, were dropped. `main_tools` are those already saved."""
+    """Returns the valid memories and why others, or their triples, were dropped.
+
+    `main_tools` and `relations` are already saved, so the model reuses their names instead of inventing synonyms.
+    """
     transcript = "\n".join(f"{t['role']}: {t['content']}" for t in turns)
     saved = "Main tools already saved, only to reuse their KIND:\n" + "\n".join(main_tools) + "\n\n" if main_tools else ""
+    if relations:
+        saved += "Relation names already used, reuse one if it means the same:\n" + ", ".join(relations) + "\n\n"
     messages = [
         {"role": "system", "content": PROMPT},
         {"role": "user", "content": f"Current time: {iso_utc(now)}\n\n{saved}Conversation:\n{transcript}"},
@@ -189,6 +201,20 @@ def extract(
                 memories.append(ExtractedMemory.model_validate(item, context=context))
             except ValidationError:
                 pass  # the remaining content looks like a credential
+    said = set(re.findall(r"\w+", context["said"].casefold()))
+    for m in memories:
+        # seen live: (User, ROLE, Pieter) for "my manager is Pieter" and (User, ROLE, employee) for "my boss is Duarte".
+        # Either would replace the user's real job title.
+        linked = {e for t in m.triples if t.relation != "ROLE" for e in (t.src, t.dst)}
+        for t in [t for t in m.triples if t.relation == "ROLE"]:
+            if t.dst in linked:
+                reason = f"ROLE names {t.dst}, who has another link here, so it is not a job title"
+            elif t.src == "User" and not set(re.findall(r"\w+", t.dst.casefold())) & said:
+                reason = f"ROLE {t.dst} is not in the conversation"
+            else:
+                continue
+            m.triples.remove(t)
+            dropped.append(f"triples: {reason}")
     # the model sometimes repeats a memory word for word, with worse triples the second time
     first = {m.content: m for m in reversed(memories)}
     dropped += ["content: repeats another memory"] * (len(memories) - len(first))

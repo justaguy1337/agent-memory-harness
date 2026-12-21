@@ -45,7 +45,7 @@ answer or step cap → trace → extract memories from the turn (fail-open).
 | `memory/extract.py` | Forced `save_memories` tool call → typed memories + ERE triples |
 | `memory/resolve.py` | Entity normalization + alias table |
 | `memory/ingest.py` | `ingest(turns, now)`: extract → embed → resolve → store, in one transaction; emits the `extract` span |
-| `memory/recall.py` | 4 signals, RRF, adjustments, `use=` flags for ablation |
+| `memory/recall.py` | 4 signals, RRF, adjustments, `use=` flags for ablation; `connected()` walks the links around the question for the facts tier |
 | `obs/trace.py`, `obs/view.py`, `obs/page.py` | JSONL spans; CLI viewer (steps, context breakdown, recall attribution); the same as one HTML file with `--html` |
 | `live/server.py`, `live/index.html`, `live/app.js`, `live/style.css` | Local web page: chat beside what memory does with each message. Polls the trace while `loop.run` works in a thread; one message at a time; database `data/memory.db`. Shows the text in `State.sent`: the messages given to the latest LLM call, saved with the session just before the call. The browser keeps the latest chat in IndexedDB and resumes polling after a refresh. A turn cut off by a server stop is marked failed when the next message arrives, so the chat can go on |
 | `eval/` | Scripted users, questions, `run.py`, `results.md`. Finished work is cached by data, models and code; rate limits pause the run, a daily quota stops it |
@@ -57,17 +57,18 @@ answer or step cap → trace → extract memories from the turn (fail-open).
 |---|---|---|---|
 | 1 | system | 500 | never trimmed |
 | 2 | recalled memories | 800 | drop lowest-score memories |
-| 3 | rolling summary | 400 | truncate text |
-| 4 | earlier: matching passages of folded messages | 400 | drop weakest matches |
-| 5 | recent turns | remainder of total (default total 4000) | fold earlier turns; they go to compactor and archive |
+| 3 | facts: connected facts (stored links around the question) | 400 | drop lines from the end |
+| 4 | rolling summary | 400 | truncate text |
+| 5 | earlier: matching passages of folded messages | 400 | drop weakest matches |
+| 6 | recent turns | remainder of total (default total 4000) | fold earlier turns; they go to compactor and archive |
 
-Two limits: `total` (4000) is the normal size and `max` (128000) is never exceeded. Only the current turn may pass `total`.
+One limit: the context never exceeds `total` (4000), the current turn included.
 
 - Tiers claim space in priority order, but a quarter of the total is always kept for recent turns.
 - When recent turns overflow `total`, earlier turns are cut until everything fits half the free space, so compaction runs
   every several turns. Next to a large current turn, earlier turns may still use a quarter of that space.
-- The current turn is sent whole up to `max`. Beyond it, its oldest tool steps are folded; the user message and the
-  newest step are never dropped, but truncated if they alone are too long.
+- A current turn that doesn't fit has its oldest tool steps folded; the user message and the newest step are never
+  dropped, but the longest user text or tool result is cut (`[truncated]`) until it fits. The session keeps the original.
 - Folded messages move to `State.archive` unchanged. `archive.search` splits them into passages of 500 characters and
   ranks them by BM25 against the current message, ignoring common words. No shared word, no `earlier` tier.
 - Recall and this search use the first and last 2000 characters of a message longer than 4000.
@@ -104,7 +105,14 @@ entities_fts  -- FTS5 over entities.name
 - `event_time` resolved relative to `now`; default `now`. The model may return a bare date; store it as ISO-8601 UTC.
 - Triples: (entity, UPPER_SNAKE_RELATION, entity), e.g. (User, LIVES_IN, Bangalore). The user is always `User`.
   A person's name is `NAME`, never `ROLE`. A main tool is `USES_PRIMARY_<KIND>`; one the user is only learning, trying or
-  using is `LEARNING`, `TRIED` or `USES`. The model sees the 20 newest current main tools, so it reuses their kind.
+  using is `LEARNING`, `TRIED` or `USES`. The model sees the 20 newest current main tools, so it reuses their kind,
+  and the 30 most used relation names, so it doesn't split one kind of link across synonyms.
+  People the user mentions are linked to `User` by who they are (`MANAGER`, `BEST_FRIEND`, `SISTER`), so a chain
+  can start from the user. A `dst` is a short name, never a phrase, and a link names what it is about
+  (`BUYS_HOPS_FROM`, not `USES`).
+- Code drops a `ROLE` triple whose `dst` has another link in the same memory (a person or company, e.g. "my manager is
+  Pieter"), and a `User` `ROLE` none of whose words the user said (e.g. "employee"), because `ROLE` replaces the saved
+  job title.
 - Only the user's message is extracted. The agent's answers repeat recalled memories, so saving them would
   duplicate facts and could turn a wrong answer into one.
 - Each memory carries a `quote`: the user's words that state it. Code drops a memory whose quote has words the message
@@ -135,7 +143,7 @@ Extraction decides "still true" (`Triple.current`). Dates can't: a fact told wit
 If an ended fact is the first one known, it counts as active until a current one arrives.
 
 ## Recall (memory/recall.py)
-`recall(query, now, k=8, use={"semantic","keyword","graph","temporal","decay","supersession"})`
+`recall(query, now, k=8, use={"semantic","keyword","graph","temporal","decay","supersession","connected"})`
 
 Signals (each returns top 30 memory ids, ranked; forgotten rows excluded):
 1. **semantic**: cosine(query_emb, memory.embedding), numpy.
@@ -167,9 +175,24 @@ Without the label the model can't tell old from current.
 
 Returned memories: `hits += 1`, `last_hit_at = now`. Each result carries `{signal: rank}` for tracing.
 
+### Connected facts (`connected(query, results)`, when "connected" is in use)
+The stored links around the question, for the `facts` tier, so a chain of facts reaches the model whole.
+- Seeds: (q) entities the question names (FTS5 over `entities_fts`), (m) entities on the edges of the recalled
+  memories, (u) `User`.
+- Step 1: every edge touching a seed. Step 2: every edge touching an entity reached in step 1. No step 3.
+  Forgotten edges are skipped; superseded ones are kept, since they answer questions about the past.
+- Order: first, edges touching the far end of a step-1 link the question names (every word of the relation is in the
+  question, e.g. "best friend" for `BEST_FRIEND`), so the link and the facts beyond it come together. Then edges
+  touching (q), then (m), then (u), then step 2 only; within a group, more seeds touched first, then
+  newest `valid_from`. At most 100 lines (`MAX_FACTS`); the tier cuts from the end.
+- Line: `<src> <RELATION> <dst> (<start> → <end>)`, months only. The end is the `valid_from` of the superseding edge,
+  `ended` if that is earlier than the start, and empty if the edge was never superseded or its replacement was forgotten. Edges don't store whether
+  a fact had ended when it was told, so such a fact shows only its start.
+- Emits a `connected` span (`data: {seeds, facts}`). Fail-open: on an error the tier is empty.
+
 ## Trace span schema (JSONL, one per line)
 ```json
-{"ts": "...", "session_id": "...", "span": "llm_call|tool_call|context|recall|extract|compact",
+{"ts": "...", "session_id": "...", "span": "llm_call|tool_call|context|recall|connected|extract|compact",
  "step": 3, "tokens_in": 0, "tokens_out": 0, "tokens_thinking": 0,
  "latency_ms": 0, "status": "ok|error",
  "error": null, "data": {}}

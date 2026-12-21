@@ -4,14 +4,15 @@ from html import escape
 from itertools import groupby
 from typing import Any
 
-TIERS = ("system", "memories", "summary", "earlier", "recent")
+TIERS = ("system", "memories", "facts", "summary", "earlier", "recent")
 
 # Tier colors: any two that end up side by side (empty tiers draw nothing) stay distinct for color-blind readers.
 STYLE = """
 :root { color-scheme: light dark; --bg: #f6f6f4; --card: #fff; --ink: #191919; --muted: #5f5f5f; --line: #e2e2de;
-  --error: #b92626; --system: #6a4ce2; --earlier: #5f5f5f; --memories: #257de0; --summary: #f47230; --recent: #00b894 }
+  --error: #b92626; --system: #6a4ce2; --earlier: #5f5f5f; --memories: #257de0; --facts: #a3449a; --summary: #f47230;
+  --recent: #00b894 }
 @media (prefers-color-scheme: dark) { :root { --bg: #111; --card: #191919; --ink: #efefef; --muted: #a5a5a5;
-  --line: #333; --error: #ff8585; --system: #9887ef; --earlier: #c8c8c8; --memories: #338ced; --summary: #e76624;
+  --line: #333; --error: #ff8585; --system: #9887ef; --earlier: #c8c8c8; --memories: #338ced; --facts: #a3449a; --summary: #e76624;
   --recent: #00a888 } }
 * { box-sizing: border-box }
 body { margin: 0 auto; padding: 32px 20px 64px; max-width: 1000px; background: var(--bg); color: var(--ink);

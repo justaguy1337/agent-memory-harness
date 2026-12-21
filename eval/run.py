@@ -31,9 +31,10 @@ RECENT_TURNS = 15  # for last_n_turns: exactly one session
 CONFIGS: dict[str, Set[str]] = {
     "last_n_turns": frozenset(),
     "vector_only": frozenset({"semantic"}),
-    "hybrid_no_graph": ALL - {"graph"},
+    "hybrid_no_graph": ALL - {"graph", "connected"},
     "full": ALL,
-    "full_no_supersession": ALL - {"supersession"},
+    "full_no_supersession": ALL - {"supersession", "connected"},
+    "full_no_connected": ALL - {"connected"},
 }
 CATEGORIES = ("current_state", "historical", "multi_hop", "multi_hop_hard", "temporal_window")
 JUDGE_PROMPT = (

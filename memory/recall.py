@@ -19,7 +19,7 @@ from memory import store
 from memory.extract import iso_utc
 from obs import trace
 
-ALL = frozenset({"semantic", "keyword", "graph", "temporal", "decay", "supersession"})
+ALL = frozenset({"semantic", "keyword", "graph", "temporal", "decay", "supersession", "connected"})
 TOP = 30
 RRF_K = 60
 DECAY = {"episode": 0.05, "viewpoint": 0.02, "semantic": 0.005}  # per day, by memory type
@@ -123,6 +123,82 @@ def _search(
         signals = {name: ids.index(memory_id) + 1 for name, ids in ranked.items() if memory_id in ids}
         results.append(RecallResult(memory, math.prod(factors.values()), signals, factors))
     return sorted(results, key=lambda r: r.score, reverse=True)
+
+
+MAX_FACTS = 100  # the 400-token tier holds about 25; the cap keeps its line-by-line trim and the trace small
+
+
+def connected(
+    query: str, results: list[RecallResult], *, session_id: str = "default", step: int = 0
+) -> list[str]:
+    """Stored links up to two steps from the question's entities, best first, one line each. Traces errors, then raises."""
+    start = time.perf_counter()
+    lines: list[str] = []
+    seeds: set[str] = set()
+    error = None
+    try:
+        with closing(store.connect()) as conn:
+            seeds, lines = _connected(conn, query, [r.memory["id"] for r in results])
+        return lines
+    except Exception as e:
+        error = f"{type(e).__name__}: {e}"
+        raise
+    finally:
+        trace.emit(
+            session_id,
+            "connected",
+            step,
+            latency_ms=round((time.perf_counter() - start) * 1000),
+            error=error,
+            data={"seeds": len(seeds), "facts": lines},
+        )
+
+
+def fact_line(src: str, relation: str, dst: str, start: str, end: str | None) -> str:
+    """E.g. "User LIVES_IN Ghent (2024-04 → 2024-11)"; no end means it hasn't changed."""
+    if end is None:
+        return f"{src} {relation} {dst} ({start[:7]} →)"
+    return f"{src} {relation} {dst} ({start[:7]} → {end[:7] if end >= start else 'ended'})"
+
+
+def _connected(conn: sqlite3.Connection, query: str, memory_ids: list[str]) -> tuple[set[str], list[str]]:
+    named = set(_full_text(conn, "entities_fts", "entity_id", query))
+    recalled = {e for m in memory_ids for edge in store.edges_for_memory(conn, m) for e in (edge["src_entity"], edge["dst_entity"])}
+    user = {row[0] for row in conn.execute("SELECT id FROM entities WHERE norm_name = 'user'")}
+    seeds = named | recalled | user
+    if not seeds:
+        return seeds, []
+    first = store.edges_for_entities(conn, list(seeds))
+    reached = {e for edge in first for e in (edge["src_entity"], edge["dst_entity"])} - seeds
+    # shortcut: loads every edge two steps out before the budget cuts them, fine for thousands of edges
+    second = store.edges_for_entities(conn, list(reached)) if reached else []
+
+    edges = list({edge["id"]: edge for edge in [*first, *second]}.values())  # rowid order within each step
+    order = {edge["id"]: i for i, edge in enumerate(edges)}
+    # a link the question names, e.g. "best friend" for BEST_FRIEND: what lies beyond it answers the question
+    words = set(re.findall(r"\w+", query.casefold()))
+    asked = {e for edge in first if set(edge["relation"].casefold().split("_")) <= words
+             for e in (edge["src_entity"], edge["dst_entity"])} - user  # fmt: skip
+
+    def rank(edge: sqlite3.Row) -> tuple[int, int, str, int]:
+        ends = {edge["src_entity"], edge["dst_entity"]}
+        group = 0 if ends & asked else 1 if ends & named else 2 if ends & recalled else 3 if ends & user else 4
+        return group, -len(ends & seeds), _negated(edge["valid_from"]), order[edge["id"]]
+
+    names = {row["id"]: row["name"] for row in conn.execute("SELECT id, name FROM entities")}
+    # a forgotten replacement doesn't end a fact
+    starts = {row["id"]: row["valid_from"] for row in conn.execute("SELECT id, valid_from FROM edges WHERE forgotten_at IS NULL")}
+    lines = [
+        fact_line(names[e["src_entity"]], e["relation"], names[e["dst_entity"]], e["valid_from"],
+                  starts.get(e["superseded_by"]) if e["superseded_by"] else None)  # fmt: skip
+        for e in sorted(edges, key=rank)
+    ]
+    return seeds, list(dict.fromkeys(lines))[:MAX_FACTS]
+
+
+def _negated(text: str) -> str:
+    """Sorts ISO dates newest first inside an ascending sort."""
+    return "".join(chr(0x10FFFF - ord(c)) for c in text)
 
 
 def rrf(ranked: dict[str, list[str]]) -> dict[str, float]:

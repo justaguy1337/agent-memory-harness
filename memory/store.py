@@ -128,6 +128,13 @@ def main_tools(conn: sqlite3.Connection) -> list[str]:
     return [f"({row['src']}, {row['relation']}, {row['dst']})" for row in rows]
 
 
+def relation_names(conn: sqlite3.Connection, limit: int = 30) -> list[str]:
+    """Relations in use, most used first, so extraction can reuse them instead of inventing synonyms."""
+    sql = """SELECT relation FROM edges WHERE forgotten_at IS NULL
+             GROUP BY relation ORDER BY count(*) DESC, relation LIMIT ?"""
+    return [row[0] for row in conn.execute(sql, (limit,))]
+
+
 def replaced_by(conn: sqlite3.Connection, edge_id: str) -> list[str]:
     """Names of the destinations this edge made outdated, e.g. the old city."""
     sql = "SELECT name FROM edges JOIN entities ON entities.id = dst_entity WHERE superseded_by = ? ORDER BY edges.rowid"

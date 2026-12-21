@@ -130,7 +130,7 @@ def _turn(session: str, first: int) -> dict[str, Any]:
         "sent": sent,
         "spans": _spans(session)[first:],
         "budget": assembler.BUDGETS["total"],
-        "max": assembler.BUDGETS["max"],
+        "max": assembler.BUDGETS["total"],  # the page's "up to" note; the limit is total now
     }
 
 
