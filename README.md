@@ -219,7 +219,12 @@ was sent to the model, and which facts were saved or replaced. "New conversation
 leave the context window, while memories keep being recalled. If the server stops during an answer, that answer is lost
 and the page asks you to send the message again.
 
-Everyone brings their own NVIDIA and Gemini keys on the Config tab. They stay in the browser and go with each message.
+Messages use the server's NVIDIA and Gemini keys, so visitors can start right away. On a public server that is limited
+to 20 messages a day per visitor, 300 a day for everyone together, and 4,000 characters per message (constants in
+`live/server.py`). The counts are kept in memory, so a restart resets them. Anyone can add their own two keys in Config
+instead: those stay in the browser, go with each message, and have no limit. If the server has no keys, everyone needs
+their own.
+
 Each person gets their own memory, conversations and traces:
 
 - **Account** (Supabase email login): kept on the server. After every message, the account's memory and conversations
@@ -228,10 +233,11 @@ Each person gets their own memory, conversations and traces:
 - **Demo** (no account): kept for up to 24 hours, never copied. If the server loses it, the page clears the chat.
 - Without Supabase settings (a plain local `python -m live.server`) there is no login, and every browser is a demo.
 
-Server settings are environment variables; the Supabase ones can also go in `.env`:
+Server settings are environment variables; the API keys and Supabase ones can also go in `.env`:
 
 | Setting | What it does |
 |---|---|
+| `NVIDIA_API_KEY`, `GEMINI_API_KEY` | The keys visitors share. Never sent to the browser. Use separate ones for a public site |
 | `SUPABASE_URL`, `SUPABASE_ANON_KEY` | Turn on accounts. Without them, only demo mode |
 | `SUPABASE_SERVICE_KEY` | Secret key, server only. Copies accounts to the Storage bucket `memory` (create it, private) |
 | `LIVE_HOSTS` | Public hostname(s), comma-separated, e.g. `your-app.onrender.com`. Setting it listens on all interfaces |

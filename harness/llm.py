@@ -4,6 +4,7 @@ import json
 import os
 import random
 import re
+import threading
 import time
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -35,6 +36,7 @@ MIN_GAP_S = 2.0  # between the starts of two chat requests: at most 30 a minute
 MAX_RETRY_AFTER_S = 60  # if the server asks for a longer wait, give up instead of hanging
 
 _next_chat_at = 0.0  # on the time.perf_counter clock
+_pacing = threading.Lock()
 
 
 class ChatError(Exception):
@@ -170,10 +172,11 @@ def _sleep(seconds: float) -> float:
 def _pace() -> float:
     """Wait until the next chat request may start. Returns the seconds waited."""
     global _next_chat_at
-    wait = _next_chat_at - time.perf_counter()
-    waited = _sleep(wait) if wait > 0 else 0.0
-    _next_chat_at = time.perf_counter() + MIN_GAP_S
-    return waited
+    with _pacing:  # each caller takes its own slot, so people chatting at once don't all start together
+        now = time.perf_counter()
+        start = max(now, _next_chat_at)
+        _next_chat_at = start + MIN_GAP_S
+    return _sleep(start - now) if start > now else 0.0
 
 
 def _retry_after(value: str | None) -> float | None:

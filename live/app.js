@@ -24,6 +24,7 @@ let selected = -1;
 let memories = [];
 let auth = null; // the Supabase client, if this server has login set up
 let account = null; // the logged-in user, or null in demo mode
+let siteKeys = false; // the server has its own API keys, so people don't need theirs
 
 /** Text always goes in as text nodes, never as HTML. */
 function el(tag, props = {}, ...children) {
@@ -206,7 +207,7 @@ function render() {
   $("tag-recall").textContent = now === "recall" ? "Searching" : "";
   $("tag-context").textContent = now === "context" ? "Model is answering" : "";
   $("tag-saved").textContent = now === "saved" ? "Picking out facts" : "";
-  draw("log", [turns.map((t) => [t.text, t.answer, t.error, t.running]), selected], chat);
+  draw("log", [turns.map((t) => [t.text, t.answer, t.error, t.running]), selected, siteKeys], chat);
   draw("pages", [turns.map((t) => find(t, "context")?.data), selected, turn?.text], pagesView);
   $("steps").hidden = turns.length < 2;
   $("slider").max = turns.length; // before value, which is limited by it
@@ -244,6 +245,7 @@ function chat() {
       el("p", {}, "Tell it a fact, change that fact, then ask about it. Watch on the right what gets looked up, sent and saved."),
       el("p", {}, "Try these in order:"),
       el("ol", {}, examples),
+      siteKeys ? el("p", {}, "Don't share anything private: messages are sent to NVIDIA and Google through this site's accounts, unless you add your own API keys in Config.") : "",
     );
   }
   return turns.flatMap((turn, i) => {
@@ -636,6 +638,10 @@ function showAccount() {
           auth ? " Log in to keep it." : " Login isn't set up on this server.",
         ]),
   );
+  if (siteKeys) {
+    $("keys-hint").textContent = "Optional. Without them, messages use this site's keys and may have a daily limit. "
+      + "Yours stay in this browser and are sent with each message. The server never saves them.";
+  }
   $("login").hidden = !auth || !!account;
   $("log-out-row").hidden = !account;
 }
@@ -672,6 +678,7 @@ for (const button of document.querySelectorAll("#config .close")) button.onclick
 $("nvidia-key").value = localStorage.getItem("nvidia-key") ?? "";
 $("gemini-key").value = localStorage.getItem("gemini-key") ?? "";
 $("save-keys").onclick = () => {
+  if (missingKeys()) return;
   for (const name of ["nvidia-key", "gemini-key"]) localStorage.setItem(name, $(name).value.trim());
   configProblem("");
   $("save-keys").textContent = "Saved";
@@ -692,16 +699,21 @@ $("sign-up").onclick = () =>
     if (data.user?.identities?.length === 0) return accountProblem("That email already has an account. Log in instead.");
     accountProblem(`We sent a confirmation link to ${credentials().email}. Click it once, then come back and log in.`, true);
   });
-/** Demo needs both keys: it saves them and goes to the chat, or points at the empty ones and stays here. */
-$("demo").onclick = () => {
+/** Points at the empty key fields. Both may stay empty when the server has its own keys; one alone never works. */
+function missingKeys() {
   const ids = ["nvidia-key", "gemini-key"];
-  const missing = ids.filter((id) => !$(id).value.trim());
+  let missing = ids.filter((id) => !$(id).value.trim());
+  if (siteKeys && missing.length === ids.length) missing = [];
   for (const id of ids) $(id).ariaInvalid = String(missing.includes(id));
   if (missing.length) {
     configProblem(`Add your ${missing.map((id) => (id === "nvidia-key" ? "NVIDIA" : "Gemini")).join(" and ")} API key${missing.length > 1 ? "s" : ""} to continue.`);
     $(missing[0]).scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    return $(missing[0]).focus({ preventScroll: true });
+    $(missing[0]).focus({ preventScroll: true });
   }
+  return missing.length > 0;
+}
+$("demo").onclick = () => {
+  if (missingKeys()) return;
   $("save-keys").click();
   $("config").close();
 };
@@ -748,6 +760,7 @@ function emailLinkProblem() {
 /** Loads Supabase only if the server has it set up. */
 async function setUpLogin() {
   const config = await (await fetch("/config")).json();
+  siteKeys = config.site_keys;
   if (!config.supabase_url || !config.supabase_key) return;
   // shortcut: loaded from a CDN without an integrity hash, self-host the file if the CDN can't be trusted with keys
   await new Promise((resolve, reject) => {
@@ -766,8 +779,9 @@ render();
 const linkProblem = emailLinkProblem();
 await setUpLogin().catch((error) => configProblem(error.message));
 showAccount();
+render(); // the start screen mentions the site's keys
 accountProblem(linkProblem);
-if (linkProblem || !localStorage.getItem("nvidia-key") || !localStorage.getItem("gemini-key")) $("config").showModal();
+if (linkProblem || (!siteKeys && !(localStorage.getItem("nvidia-key") && localStorage.getItem("gemini-key")))) $("config").showModal();
 /** This browser never had a chat for this account (another device, or site data cleared): shows the last one the
  * server keeps. Messages and answers only; each message's details stayed in the browser that sent it. */
 async function fromAccount() {

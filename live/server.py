@@ -1,7 +1,8 @@
 """Live page: chat on the left, what memory does with each message on the right. Run: python -m live.server
 
 Each person gets their own folder (memory, state, traces): data/users/<supabase id>/ once logged in, or
-data/demo/<random id>/ for a demo, deleted 24 h after it starts. They bring their own API keys, sent with each message.
+data/demo/<random id>/ for a demo, deleted 24 h after it starts. Messages use the server's API
+keys, within daily limits on a public server, unless the person sends their own.
 Hosts whose disk is wiped on restart (Render free): with SUPABASE_SERVICE_KEY set, each account's memory and state are
 copied to Supabase Storage after every turn and brought back on its first request after a restart. Demos are not.
 """
@@ -15,8 +16,9 @@ import sys
 import threading
 import time
 import zipfile
+from collections import Counter
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -32,11 +34,16 @@ from memory import store
 PORT = int(os.environ.get("PORT", 8765))
 # Public hostnames this server answers to, comma-separated. Empty: localhost only.
 HOSTS = {"localhost", "127.0.0.1"} | {h.strip() for h in os.environ.get("LIVE_HOSTS", "").split(",") if h.strip()}
+PUBLIC = HOSTS != {"localhost", "127.0.0.1"}
 DATA = Path("data")
 DEMO_TTL_S = 24 * 3600
 DEMO_ID = re.compile(r"[0-9a-f]{32}")
 USER_ID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")  # Supabase user ids are UUIDs
 KEY_HEADERS = {"NVIDIA_API_KEY": "X-Nvidia-Key", "GEMINI_API_KEY": "X-Gemini-Key"}
+# On a public server, for messages that use the server's keys. A new demo id is free, so only the total guards the quota.
+VISITOR_MESSAGES = 20  # a day (UTC)
+TOTAL_MESSAGES = 300  # a day, everyone together
+SHARED_CHARS = 4_000  # longest message
 LOGIN_CHECK_S = 60  # a login token is checked with Supabase at most this often
 BUCKET = "memory"  # private Supabase Storage bucket: one users/<id>.zip per account
 KEPT = ("data", "state")  # what a restart must not lose; traces only matter while a turn runs
@@ -54,6 +61,10 @@ _locks: dict[Path, threading.Lock] = {}  # person's folder -> held while their m
 _started: dict[tuple[Path, str], datetime] = {}  # (folder, session) -> when its latest message was sent
 _crashed: dict[tuple[Path, str], str] = {}
 _logins: dict[str, tuple[str, float]] = {}  # login token -> (user id, when Supabase confirmed it)
+# shortcut: counted in memory, so a restart starts the day over; keep the count in Supabase if the quota gets abused
+_used: Counter[Path] = Counter()  # person's folder -> messages today on the server's keys
+_used_on: date | None = None
+_counting = threading.Lock()
 _restoring = threading.Lock()  # shortcut: one restore at a time for everyone, use one per person if restores queue up
 
 
@@ -67,7 +78,11 @@ class Handler(BaseHTTPRequestHandler):
             name, mime = FILES[url.path]
             return self._send((Path(__file__).parent / name).read_bytes(), f"{mime}; charset=utf-8")
         if url.path == "/config":
-            return self._json({"supabase_url": _setting("SUPABASE_URL"), "supabase_key": _setting("SUPABASE_ANON_KEY")})
+            return self._json({
+                "supabase_url": _setting("SUPABASE_URL"),
+                "supabase_key": _setting("SUPABASE_ANON_KEY"),
+                "site_keys": all(_setting(name) for name in KEY_HEADERS),  # only whether they exist, never the keys
+            })
         if url.path not in ("/memories", "/turn", "/session", "/chat"):
             return self._json({"error": "not found"}, 404)
         if not (root := self._root()):
@@ -108,8 +123,15 @@ class Handler(BaseHTTPRequestHandler):
         if not (root := self._root()):
             return self._json({"error": "Log in, or start a demo, on the Config tab."}, 401)
         keys = {name: self.headers.get(header, "").strip() for name, header in KEY_HEADERS.items()}
+        shared = not any(keys.values())
+        if shared:
+            keys = {name: _setting(name) or "" for name in KEY_HEADERS}
         if not all(keys.values()):
-            return self._json({"error": "Add your NVIDIA and Gemini API keys on the Config tab."}, 400)
+            return self._json({"error": "Add both your NVIDIA and Gemini API keys on the Config tab."}, 400)
+        limited = shared and PUBLIC
+        if limited and len(text) > SHARED_CHARS:
+            error = f"Messages can be up to {SHARED_CHARS:,} characters. Shorten it, or add your own API keys on the Config tab."
+            return self._json({"error": error}, 413)
         if not _restore(root):
             return self._json({"error": "Couldn't load your memory right now. Try again in a moment."}, 503)
         ROOT.set(root)
@@ -119,6 +141,10 @@ class Handler(BaseHTTPRequestHandler):
         busy = _locks.setdefault(root, threading.Lock())
         if not busy.acquire(blocking=False):
             return self._json({"error": "Still working on the previous message. Try again in a moment."}, 409)
+        if limited and not _count_message(root):
+            busy.release()
+            error = "Today's free messages are used up. Try again tomorrow, or add your own API keys on the Config tab."
+            return self._json({"error": error}, 429)
         first = len(_spans(session))
         _started[root, session] = datetime.now(timezone.utc)
         _crashed.pop((root, session), None)
@@ -158,6 +184,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, *args: Any) -> None:
         pass  # the page polls several times a second
+
+
+def _count_message(root: Path) -> bool:
+    """Counts a message on the server's keys. False, uncounted, if this person or everyone together used up today's."""
+    global _used_on
+    with _counting:
+        if (today := datetime.now(timezone.utc).date()) != _used_on:
+            _used.clear()
+            _used_on = today
+        if _used[root] >= VISITOR_MESSAGES or _used.total() >= TOTAL_MESSAGES:
+            return False
+        _used[root] += 1
+        return True
 
 
 def _work(text: str, root: Path, keys: dict[str, str], session: str, now: datetime) -> None:
@@ -373,8 +412,7 @@ def _memories() -> list[dict[str, Any]]:
 
 
 def main() -> None:
-    public = HOSTS != {"localhost", "127.0.0.1"}
-    server = ThreadingHTTPServer(("0.0.0.0" if public else "127.0.0.1", PORT), Handler)
+    server = ThreadingHTTPServer(("0.0.0.0" if PUBLIC else "127.0.0.1", PORT), Handler)
     threading.Thread(target=_expire_forever, daemon=True).start()
     if _setting("SUPABASE_URL") and not _setting("SUPABASE_SERVICE_KEY"):
         print("SUPABASE_SERVICE_KEY is not set: accounts aren't copied to Storage, so a restart erases them", file=sys.stderr)

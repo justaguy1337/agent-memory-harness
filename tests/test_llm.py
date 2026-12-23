@@ -249,3 +249,13 @@ def test_embed_returns_one_vector_per_text_and_is_traced(monkeypatch):
     monkeypatch.setattr(llm, "_gemini", lambda: client)
     assert llm.embed(["a", "b"], session_id="s") == [[1.0, 0.0], [0.0, 1.0]]
     assert (span()["span"], span()["data"]["op"]) == ("llm_call", "embed")
+
+
+def test_people_chatting_at_once_each_get_their_own_slot(monkeypatch):
+    waits: list[float] = []
+    monkeypatch.setattr(llm, "_next_chat_at", 0.0)
+    monkeypatch.setattr(llm.time, "perf_counter", lambda: 100.0)  # everyone arrives at the same moment
+    monkeypatch.setattr(llm, "_sleep", lambda seconds: waits.append(seconds) or seconds)
+    for _ in range(3):
+        llm._pace()
+    assert waits == [llm.MIN_GAP_S, 2 * llm.MIN_GAP_S]
