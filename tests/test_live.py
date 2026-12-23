@@ -228,6 +228,51 @@ def test_the_persons_own_keys_are_used(url, monkeypatch):
         KEYS.reset(token)
 
 
+@pytest.fixture
+def site_keys(monkeypatch):
+    """A public server with its own API keys, at the start of a day."""
+    monkeypatch.setattr(server, "_setting", {"NVIDIA_API_KEY": "nv-site", "GEMINI_API_KEY": "gm-site"}.get)
+    monkeypatch.setattr(server, "PUBLIC", True)
+    server._used.clear()
+    yield {"X_Nvidia_Key": None, "X_Gemini_Key": None}  # a visitor who sends no keys
+    server._used.clear()
+
+
+def test_visitors_without_keys_use_the_sites_and_never_see_them(url, monkeypatch, site_keys):
+    seen: list = []
+    monkeypatch.setattr(llm, "chat", lambda *args, **kwargs: seen.append(KEYS.get()) or say("ok"))
+    send(url, "hi", **site_keys)
+    send(url, "hi")  # their own keys still win
+    assert [keys["NVIDIA_API_KEY"] for keys in seen] == ["nv-site", "nv-test"]
+    assert request(f"{url}/message", {"text": "hi"}, X_Nvidia_Key=None)[0] == 400  # one key alone is a mistake
+    config = request(f"{url}/config")[1]
+    assert json.loads(config)["site_keys"] is True
+    assert b"nv-site" not in config and b"gm-site" not in config
+
+
+def test_the_sites_keys_have_daily_limits(url, monkeypatch, site_keys):
+    monkeypatch.setattr(llm, "chat", lambda *args, **kwargs: say("ok"))
+    monkeypatch.setattr(server, "VISITOR_MESSAGES", 2)
+    monkeypatch.setattr(server, "TOTAL_MESSAGES", 3)
+    assert request(f"{url}/message", {"text": "x" * 4001}, **site_keys)[0] == 413
+    send(url, "1", **site_keys)
+    send(url, "2", **site_keys)
+    assert request(f"{url}/message", {"text": "3"}, **site_keys)[0] == 429
+    send(url, "3")  # own keys: no limit, and the refused message didn't leave the person locked
+    other = site_keys | {"X_Demo_Id": "b" * 32}
+    send(url, "1", **other)
+    assert request(f"{url}/message", {"text": "2"}, **other)[0] == 429  # everyone together
+    monkeypatch.setattr(server, "_used_on", None)  # the next day
+    send(url, "2", **other)
+
+
+def test_no_limits_on_your_own_machine(url, monkeypatch, site_keys):
+    monkeypatch.setattr(llm, "chat", lambda *args, **kwargs: say("ok"))
+    monkeypatch.setattr(server, "PUBLIC", False)
+    monkeypatch.setattr(server, "VISITOR_MESSAGES", 0)
+    send(url, "x" * 4001, **site_keys)
+
+
 def test_logged_in_person_gets_their_own_folder(url, monkeypatch):
     monkeypatch.setattr(server, "_account", lambda token: USER if token == "good" else None)
     monkeypatch.setattr(llm, "chat", FakeLLM(say("ok")))
